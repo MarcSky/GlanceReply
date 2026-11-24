@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>GlanceReply</title>
+  <rect width="64" height="64" rx="14" fill="#0B0D0C"/>
+  <path d="M20 15H44A10 10 0 0 1 54 25V37A10 10 0 0 1 44 47H23L11.5 53.5L10 41V25A10 10 0 0 1 20 15Z" fill="none" stroke="#D8C3A0" stroke-width="4.5" stroke-linejoin="round"/>
+  <rect x="22" y="28" width="20" height="6" rx="3" fill="#3CFF8F"/>
+</svg>

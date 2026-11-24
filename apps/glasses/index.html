@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>GlanceReply</title>
+    <style>
+      body {
+        font: 16px/1.5 system-ui, sans-serif;
+        max-width: 34rem;
+        margin: 0 auto;
+        padding: 16px;
+      }
+      textarea {
+        box-sizing: border-box;
+        width: 100%;
+        font: inherit;
+        padding: 8px;
+      }
+      button {
+        font: inherit;
+        padding: 8px 14px;
+        margin: 8px 8px 0 0;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>GlanceReply</h1>
+    <p>GlanceReply runs on your G2 glasses.</p>
+    <h2>Read on the glasses</h2>
+    <p>
+      <label for="reading">Paste any text, such as a meeting summary, and read it on the glasses page by page. The text
+        stays on this phone.</label>
+    </p>
+    <textarea id="reading" rows="10"></textarea>
+    <button id="read" type="button">Send to glasses</button>
+    <button id="clear" type="button">Delete text</button>
+    <p id="note" role="status"></p>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

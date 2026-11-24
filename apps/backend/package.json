@@ -1,0 +1,8 @@
+{
+  "name": "@glancereply/backend",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@glancereply/contract": "workspace:*"
+  }
+}

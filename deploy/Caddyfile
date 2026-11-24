@@ -1,0 +1,7 @@
+# PUBLIC_URL comes from the server's .env, so the domain is set in one place.
+# Caddy gets and renews the HTTPS certificate on its own. It writes no access
+# logs unless asked to, which keeps request paths out of the server's logs.
+{$PUBLIC_URL} {
+	encode zstd gzip
+	reverse_proxy app:8787
+}

@@ -1,0 +1,36 @@
+name: glancereply
+
+services:
+  app:
+    build: ..
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      TELEGRAM_MODE: webhook
+      PORT: "8787"
+      DB_PATH: /data/glancereply.db
+      MINIAPP_DIR: /app/miniapp
+    volumes:
+      - data:/data
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    # HTTPS runs on 8443, one of the ports Telegram accepts for webhooks, so the stack
+    # does not need port 443. Port 80 is for the certificate check.
+    ports:
+      - "80:80"
+      - "8443:8443"
+      - "8443:8443/udp"
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  data:
+  caddy-data:
+  caddy-config:

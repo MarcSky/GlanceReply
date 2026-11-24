@@ -1,0 +1,16 @@
+{
+  "package_id": "com.glancereply.glasses",
+  "edition": "202601",
+  "name": "GlanceReply",
+  "version": "0.1.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Loads your GlanceReply inbox and calendar status, and sends replies you confirm.",
+      "whitelist": ["https://glancereply.example.com"]
+    }
+  ],
+  "supported_languages": ["en"]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "glancereply",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.5.2",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev:backend": "node --experimental-strip-types --disable-warning=ExperimentalWarning --env-file-if-exists=.env apps/backend/src/main.ts",
+    "dev:glasses": "pnpm --filter @glancereply/glasses dev",
+    "dev:miniapp": "pnpm --filter @glancereply/miniapp dev",
+    "typecheck": "tsc -p apps/backend && tsc -p apps/glasses && tsc -p apps/miniapp",
+    "build": "pnpm typecheck && pnpm --filter @glancereply/glasses --filter @glancereply/miniapp build",
+    "pack:glasses": "pnpm --filter @glancereply/glasses pack:ehpk",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test \"apps/*/src/**/*.test.ts\"",
+    "lint": "biome check ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@types/node": "26.6.6",
+    "typescript": "7.0.2"
+  }
+}

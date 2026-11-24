@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GlanceReply</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+      :root {
+        --bg: var(--tg-theme-bg-color, #ffffff);
+        --text: var(--tg-theme-text-color, #111111);
+        --hint: var(--tg-theme-hint-color, #707579);
+        --accent: var(--tg-theme-button-color, #2481cc);
+        --accent-text: var(--tg-theme-button-text-color, #ffffff);
+        --card: var(--tg-theme-secondary-bg-color, #f1f1f4);
+        --danger: var(--tg-theme-destructive-text-color, #d14e4e);
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 16px; font: 16px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+      h1 { font-size: 22px; margin: 0 0 16px; }
+      h2 { font-size: 15px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--hint); }
+      section { background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+      label { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 8px 0; }
+      input, select { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--hint); background: var(--bg); color: var(--text); min-width: 0; }
+      input[type=checkbox] { width: 20px; height: 20px; }
+      button { font: inherit; width: 100%; padding: 12px; margin-top: 8px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-text); }
+      button.danger { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+      button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+      .hint { color: var(--hint); font-size: 14px; margin: 4px 0; }
+      .row { display: flex; gap: 8px; }
+      .row input { flex: 1; }
+      .row button { width: auto; margin: 0; }
+      .row span { flex: 1; align-self: center; overflow-wrap: anywhere; }
+      .task { margin: 8px 0; }
+      .line { margin: 4px 0; font-variant-numeric: tabular-nums; }
+      #toast { position: sticky; top: 0; min-height: 0; }
+      #toast:not(:empty) { padding: 10px; border-radius: 10px; margin-bottom: 12px; background: var(--accent); color: var(--accent-text); }
+    </style>
+  </head>
+  <body>
+    <h1>GlanceReply</h1>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="app"><p class="hint">Loading...</p></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
