@@ -50,7 +50,7 @@ Telegram Mini App (apps/miniapp, served by backend at /app/) ──┘
   - Use only erasable TypeScript (no enums, namespaces or parameter properties; `erasableSyntaxOnly` is on). Write relative imports with the `.ts` extension.
   - Storage is `node:sqlite` (`db.ts`, schema created on start). There is a single instance and no other store.
 - `apps/glasses`: Even Hub WebView app. `screens.ts` is a pure renderer `render(view, nav, now) → Page { header, items }` and is the part to unit test. `driver.ts` is the only module that touches the Even Hub SDK: a header text container above an event-capturing list, on a 576×288 screen. `main.ts` connects them: it polls the backend, keeps the device token and nav in bridge local storage, and maps list selections to actions. Display length limits are `LINE_CHARS`, `ITEM_MAX` and `HEADER_MAX` in `screens.ts`.
-- `apps/miniapp`: a plain TS page inside Telegram, used to enter the pairing code, connect Google, and change settings and disconnect.
+- `apps/miniapp`: a plain TS page inside Telegram. Tabs at the bottom choose the page (`route` in `main.ts`): Today, Tasks, Calendar, Reading, More. Every page is drawn from the last `/me` response.
 
 ### Backend layout
 
@@ -68,7 +68,7 @@ Telegram Mini App (apps/miniapp, served by backend at /app/) ──┘
 - A focus session (25/50/90 min) is a manual busy block with `focus = 1`, an optional task and an optional calendar event. The backend still returns the inbox; `render` in `screens.ts` holds messages and notices back while `state.focus` is set. Nothing is answered automatically.
 - "Later" during a busy block sets a message to `deferred`; it turns `pending` again when the block ends (`trackBusyBlock`). Outside a block it is `skipped` and its text is deleted at once.
 - Navigation on the glasses that a new state makes stale (a pin on the home screen, the focus picker) is dropped by `settle` in `screens.ts`, which `main.ts` calls after each poll.
-- Tasks and follow-ups hold no message text. A finished task is deleted; a follow-up keeps the contact name and expires after 7 days.
+- Tasks and follow-ups hold no message text. A task has an optional day (a date in the wearer's time zone) and an optional note, which is the wearer's own text. The glasses get only the due tasks (today or earlier, or any day), and a note only through `state.focus` while that task is in focus. A finished task is deleted with its note; a follow-up keeps the contact name and expires after 7 days.
 - A long message is read page by page; the page position lives in the navigation state and belongs to the message on screen. Easy read (a setting, sent to the glasses in the state) only changes where lines break. The rules are in `docs/specs/easy-read.md`.
 - Text pasted on the phone page of the glasses app stays in that app's local storage. It is never sent to the backend.
 - No message text is written to logs or sent to an AI model. Logs are structured JSON events with scalar fields only.

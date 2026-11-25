@@ -124,7 +124,16 @@ export function createHttp(svc: Service, options: HttpOptions) {
         return ok()
       },
     ],
-    ['POST', /^\/tasks$/, async ({ req, body }) => ok(svc.addTask(initData(req), field(await body(), 'title')))],
+    [
+      'POST',
+      /^\/tasks$/,
+      async ({ req, body }) => {
+        const json = await body()
+        return ok(
+          svc.addTask(initData(req), field(json, 'title'), field(json, 'day') ?? null, field(json, 'note') ?? ''),
+        )
+      },
+    ],
     [
       'DELETE',
       /^\/tasks\/(\d{1,15})$/,

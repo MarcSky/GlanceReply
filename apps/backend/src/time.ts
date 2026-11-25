@@ -73,6 +73,12 @@ export function weekday(t: number, tz: string): number {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
+// The calendar date in the time zone, as YYYY-MM-DD. Such dates compare correctly as strings.
+export function localDate(t: number, tz: string): string {
+  const p = parts(t, tz)
+  return `${p.y}-${pad(p.m)}-${pad(p.d)}`
+}
+
 export function hhmm(t: number, tz: string): string {
   const p = parts(t, tz)
   return `${pad(p.h)}:${pad(p.min)}`

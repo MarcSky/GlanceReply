@@ -8,6 +8,7 @@ import type {
   Notice,
   OptionId,
   PairStart,
+  PlannedTask,
   Preview,
   ReadyState,
   SendResult,
@@ -43,7 +44,7 @@ import type {
   TgMessage,
   Update,
 } from './telegram.ts'
-import { isTimeZone, MIN, startOfDay } from './time.ts'
+import { isTimeZone, localDate, MIN, startOfDay } from './time.ts'
 
 export class HttpError extends Error {
   status: number
@@ -93,9 +94,20 @@ const RECHECK_AFTER = 2 * MIN
 const BUSY_MINUTES: unknown[] = [30, 45, 60]
 const FOCUS_MINUTES: unknown[] = [25, 50, 90]
 const LOCAL_EVENT = 'local'
-const TASKS_MAX = 20
+const TASKS_MAX = 50
 // A task title is shown as one list item on the glasses.
 const TITLE_MAX = 60
+// A task note is sent to the glasses with every state while its focus session runs, so it stays short.
+const NOTE_MAX = 2000
+const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/
+// True for a real date only: 2026-02-31 parses in some engines, but does not survive the round trip.
+const isCalendarDay = (v: unknown): v is string => {
+  if (typeof v !== 'string' || !CALENDAR_DAY.test(v)) return false
+  const t = Date.parse(v)
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === v
+}
+// SQLite sorts NULL first, so `day IS NULL` puts the tasks for any day after the dated ones.
+const TASK_ORDER = 'ORDER BY day IS NULL, day, id'
 const FOLLOWUP_TTL = 7 * DAY
 const FOLLOWUPS_MAX = 20
 const OPTION_IDS: OptionId[] = ['offer', 'after', 'busy', 'now', 'not_today', 'later_reply']
@@ -299,15 +311,24 @@ export function createService(deps: Deps) {
     )
 
   const focusOf = (userId: number, now: number): Focus | null => {
-    const row = db.get<{ end_at: number; title: string | null }>(
-      'SELECT b.end_at, t.title FROM manual_busy b LEFT JOIN tasks t ON t.id = b.task_id AND t.user_id = b.user_id WHERE b.user_id = ? AND b.focus = 1 AND b.end_at > ?',
+    const row = db.get<{ end_at: number; title: string | null; note: string | null }>(
+      'SELECT b.end_at, t.title, t.note FROM manual_busy b LEFT JOIN tasks t ON t.id = b.task_id AND t.user_id = b.user_id WHERE b.user_id = ? AND b.focus = 1 AND b.end_at > ?',
       userId,
       now,
     )
-    return row ? { until: row.end_at, task: row.title } : null
+    return row ? { until: row.end_at, task: row.title, note: row.note || null } : null
   }
 
-  const tasksOf = (userId: number) => db.all<Task>('SELECT id, title FROM tasks WHERE user_id = ? ORDER BY id', userId)
+  const plannedTasks = (userId: number) =>
+    db.all<PlannedTask>(`SELECT id, title, day, note FROM tasks WHERE user_id = ? ${TASK_ORDER}`, userId)
+
+  // What the glasses offer for focus. A task left unfinished on its day stays due, so nothing has to be moved.
+  const dueTasks = (userId: number, today: string) =>
+    db.all<Task>(
+      `SELECT id, title FROM tasks WHERE user_id = ? AND (day IS NULL OR day <= ?) ${TASK_ORDER}`,
+      userId,
+      today,
+    )
 
   // Capped so that one wearer with many chats cannot make every state response grow without limit.
   const followUpsOf = (userId: number) =>
@@ -1055,7 +1076,7 @@ export function createService(deps: Deps) {
         inbox,
         bookings: bookingsOf(user.id, now),
         notices,
-        tasks: tasksOf(user.id),
+        tasks: dueTasks(user.id, localDate(now, ctx.timeZone)),
         followUps: followUpsOf(user.id),
       }
       return ready
@@ -1238,14 +1259,24 @@ export function createService(deps: Deps) {
       db.run('UPDATE users SET block_end = ? WHERE id = ? AND block_end > ?', now, user.id, now)
     },
 
-    addTask(initData: string, title: unknown): Task {
+    addTask(initData: string, title: unknown, day: unknown, note: unknown): PlannedTask {
       const user = userForMiniApp(initData)
       const clean = typeof title === 'string' ? title.replace(/\s+/g, ' ').trim() : ''
-      if (!clean || clean.length > TITLE_MAX) throw httpError(400, 'bad_request')
+      const text = typeof note === 'string' ? note.trim() : null
+      const validDay = day === null || isCalendarDay(day)
+      if (!clean || clean.length > TITLE_MAX || text === null || text.length > NOTE_MAX || !validDay)
+        throw httpError(400, 'bad_request')
       if ((db.get<{ n: number }>('SELECT COUNT(*) AS n FROM tasks WHERE user_id = ?', user.id)?.n ?? 0) >= TASKS_MAX)
         throw httpError(409, 'too_many')
-      const added = db.run('INSERT INTO tasks (user_id, title, created) VALUES (?, ?, ?)', user.id, clean, deps.now())
-      return { id: Number(added.lastInsertRowid), title: clean }
+      const added = db.run(
+        'INSERT INTO tasks (user_id, title, created, day, note) VALUES (?, ?, ?, ?, ?)',
+        user.id,
+        clean,
+        deps.now(),
+        day,
+        text,
+      )
+      return { id: Number(added.lastInsertRowid), title: clean, day, note: text }
     },
 
     // Completing a task deletes it, from the Mini App or from the glasses. Nothing is kept about finished work.
@@ -1299,7 +1330,7 @@ export function createService(deps: Deps) {
         calendar: token ? 'connected' : 'not_connected',
         calendars,
         settings,
-        tasks: tasksOf(user.id),
+        tasks: plannedTasks(user.id),
         today: {
           now: ctx.now,
           calendar: ctx.calendar,

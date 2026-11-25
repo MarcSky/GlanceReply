@@ -49,6 +49,8 @@ export type Outcome =
 export type Nav =
   | { screen: 'home'; pin?: 'menu' | 'inbox'; count?: number; read?: { id: number; page: number } }
   | { screen: 'reader' }
+  // Reading the note of the task in focus. The text comes with the state, so only the page is kept here.
+  | { screen: 'note'; page: number }
   // Choosing a focus session. `task` is undefined until a task, or null for no task, is picked.
   | { screen: 'focus'; task?: number | null }
   | { screen: 'followups' }
@@ -207,8 +209,12 @@ function homeScreen(state: ReadyState, now: number, readItem: Item[]): Page {
   const cal = state.calendar
   const busyItems: Item[] =
     state.focus !== null
-      ? // Offered whatever the calendar state is, so that focus can always be left.
-        [{ label: TEXT.endFocus, action: { type: 'free' } }]
+      ? [
+          // First in the list, where the ring starts: reading the note is the common action, ending focus is not.
+          ...(state.focus.note ? [go(TEXT.readNote, { screen: 'note', page: 0 })] : []),
+          // Offered whatever the calendar state is, so that focus can always be left.
+          { label: TEXT.endFocus, action: { type: 'free' } },
+        ]
       : cal.status === 'busy' && cal.manual
         ? [{ label: TEXT.endBusy, action: { type: 'free' } }]
         : cal.status === 'unavailable'
@@ -345,6 +351,20 @@ function readerScreen(reading: Reading, waiting: number): Page {
   )
 }
 
+function noteScreen(state: ReadyState, index: number): Page {
+  const pages = readingPages({ text: state.focus?.note ?? '', page: 0, easy: state.easyRead })
+  const at = clampPage(index, pages.length)
+  const turn = (label: string, to: number) => go(label, { screen: 'note', page: to })
+  return page(
+    [`${state.focus?.task ?? TEXT.focus} · ${TEXT.pageOf(at + 1, Math.max(pages.length, 1))}`, pages[at]],
+    [
+      ...(at < pages.length - 1 ? [turn(TEXT.nextPage, at + 1)] : []),
+      ...(at > 0 ? [turn(TEXT.firstPage, 0)] : []),
+      back,
+    ],
+  )
+}
+
 function noticeScreen(state: ReadyState, notice: Notice): Page {
   const ack = (label: string): Item => ({ label, action: { type: 'ack', noticeId: notice.id } })
   if (notice.kind === 'booked')
@@ -433,6 +453,7 @@ export function settle(view: View, nav: Nav): Nav {
   const stale =
     (nav.screen === 'home' && nav.pin !== undefined && (waiting === 0 || waiting > (nav.count ?? 0))) ||
     (nav.screen === 'focus' && view.focus !== null) ||
+    (nav.screen === 'note' && !view.focus?.note) ||
     (nav.screen === 'followups' && !view.followUps.length)
   if (stale) return { screen: 'home' }
   if (nav.screen === 'home' && nav.read && view.inbox[0]?.id !== nav.read.id) {
@@ -455,11 +476,15 @@ export function render(view: View, nav: Nav, now: number, reading: Reading | nul
           : TEXT.pair(view.code, view.bot)
     return page([text], [...readItem, exit])
   }
-  if (nav.screen === 'reader' && reading) {
+  // A task note is read like pasted text: ordinary messages wait, a notice or a paid Urgent gets through.
+  const noteOpen = nav.screen === 'note' && !!view.focus?.note
+  if ((nav.screen === 'reader' && reading) || noteOpen) {
     const notice = view.focus === null ? view.notices[0] : view.notices.find((n) => n.kind === 'urgent')
     if (notice) return noticeScreen(view, notice)
     const urgent = view.inbox.find((m) => m.urgent)
-    return urgent ? messageScreen(view, urgent, nav) : readerScreen(reading, view.inbox.length)
+    if (urgent) return messageScreen(view, urgent, nav)
+    if (nav.screen === 'note') return noteScreen(view, nav.page)
+    if (reading) return readerScreen(reading, view.inbox.length)
   }
   if (nav.screen === 'preview') return previewScreen(view, nav)
   if (nav.screen === 'result') return resultScreen(nav)

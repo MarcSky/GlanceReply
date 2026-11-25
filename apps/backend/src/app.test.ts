@@ -687,7 +687,7 @@ test('focus is a manual busy block that reports its end and closes with a focus 
     assert.equal((await h.req('POST', '/busy', { token, body })).status, 400)
   assert.equal((await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true } })).status, 200)
   let state = await h.ready(token)
-  assert.deepEqual(state.focus, { until: at(15, 25), task: null })
+  assert.deepEqual(state.focus, { until: at(15, 25), task: null, note: null })
   assert.deepEqual(state.calendar, { status: 'busy', until: at(15, 25), next: null, manual: true })
   // The backend keeps delivering messages; holding them back is the glasses' job.
   await h.incoming(1, 'News?')
@@ -818,7 +818,8 @@ test('tasks are added in the Mini App, picked for focus and completed from eithe
   const report = (await add('  Write   report ')).json
   assert.equal(report.title, 'Write report')
   const slides = (await add('Slides')).json
-  assert.deepEqual((await h.ready(token)).tasks, [report, slides])
+  const brief = ({ id, title }: Added) => ({ id, title })
+  assert.deepEqual((await h.ready(token)).tasks, [brief(report), brief(slides)])
   assert.deepEqual((await h.req<Me>('GET', '/me', { tma: h.tma() })).json.tasks, [report, slides])
 
   const focus = (body: object) => h.req('POST', '/busy', { token, body: { minutes: 25, focus: true, ...body } })
@@ -826,18 +827,18 @@ test('tasks are added in the Mini App, picked for focus and completed from eithe
   assert.equal((await focus({ taskId: 'x' })).status, 400)
   assert.equal((await h.req('POST', '/busy', { token, body: { minutes: 30, taskId: report.id } })).status, 400)
   assert.equal((await focus({ taskId: report.id })).status, 200)
-  assert.deepEqual((await h.ready(token)).focus, { until: at(15, 25), task: 'Write report' })
+  assert.deepEqual((await h.ready(token)).focus, { until: at(15, 25), task: 'Write report', note: null })
   h.clock.now = at(15, 26)
   assert.deepEqual(
     (await h.ready(token)).notices.map(({ id: _, ...n }) => n),
-    [{ kind: 'meeting_over', bookings: [], promised: [], focus: true, task: report, replies: 0, stars: 0 }],
+    [{ kind: 'meeting_over', bookings: [], promised: [], focus: true, task: brief(report), replies: 0, stars: 0 }],
   )
 
   assert.equal((await h.req('DELETE', `/tasks/${report.id}`)).status, 401)
   assert.equal((await h.req('DELETE', `/tasks/${report.id}`, { token })).status, 200)
   assert.equal((await h.req('DELETE', `/tasks/${slides.id}`, { tma: h.tma() })).status, 200)
   assert.deepEqual((await h.ready(token)).tasks, [])
-  for (let i = 0; i < 20; i++) assert.equal((await add(`Task ${i}`)).status, 200)
+  for (let i = 0; i < 50; i++) assert.equal((await add(`Task ${i}`)).status, 200)
   const full = await add('One too many')
   assert.deepEqual([full.status, full.json.error], [409, 'too_many'])
   assert.ok(!h.logs.join('\n').includes('Write report'))
@@ -891,6 +892,43 @@ test('the Mini App gets the rest of today: busy blocks, free windows and what is
   day = await today()
   assert.deepEqual(day.calendar, { status: 'unavailable' })
   assert.deepEqual(day.timeline, [])
+})
+
+test('a task is planned for a day, is due from that day on, and brings its note into focus', async (t) => {
+  const h = await setup(t)
+  const token = await h.pair(TZ)
+  type Added = { id: number; title: string; day: string | null; note: string }
+  const add = (body: object) => h.req<Added>('POST', '/tasks', { tma: h.tma(), body })
+  for (const bad of [
+    { day: '2026-02-31' },
+    { day: 'tomorrow' },
+    { day: 20261126 },
+    { note: 7 },
+    { note: 'x'.repeat(2001) },
+  ])
+    assert.equal((await add({ title: 'Bad', ...bad })).status, 400)
+  const someday = (await add({ title: 'Someday' })).json
+  const later = (await add({ title: 'Thursday', day: '2026-11-26' })).json
+  const today = (await add({ title: 'Deck', day: '2026-11-25', note: ' Open with the numbers.\n\nThen the ask. ' }))
+    .json
+  assert.deepEqual([someday.day, someday.note, today.note], [null, '', 'Open with the numbers.\n\nThen the ask.'])
+  // The Mini App sees the whole plan in day order; the glasses see only what is due.
+  const planned = (await h.req<Me>('GET', '/me', { tma: h.tma() })).json.tasks
+  assert.deepEqual(planned, [today, later, someday])
+  const due = async () => (await h.ready(token)).tasks.map((task) => task.title)
+  assert.deepEqual(await due(), ['Deck', 'Someday'])
+
+  await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true, taskId: today.id } })
+  assert.equal((await h.ready(token)).focus?.note, 'Open with the numbers.\n\nThen the ask.')
+  await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true, taskId: someday.id } })
+  assert.equal((await h.ready(token)).focus?.note, null)
+
+  // The day turns at the wearer's midnight, and an unfinished task stays due.
+  h.clock.now = at(23, 59)
+  assert.deepEqual(await due(), ['Deck', 'Someday'])
+  h.clock.now = at(0, 1, 26)
+  assert.deepEqual(await due(), ['Deck', 'Thursday', 'Someday'])
+  assert.ok(!h.logs.join('\n').includes('Open with the numbers'))
 })
 
 test('tasks and follow-ups of one wearer cannot be read or removed by another', async (t) => {

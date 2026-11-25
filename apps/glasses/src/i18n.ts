@@ -91,6 +91,7 @@ export const TEXT = {
   firstPage: 'From start',
   pageOf: (page: number, pages: number) => `${page}/${pages}`,
   read: 'Read',
+  readNote: 'Read note',
   readDone: 'Done · delete text',
   phone: {
     empty: 'Paste some text first.',

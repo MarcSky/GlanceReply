@@ -230,7 +230,7 @@ test('starting focus: a task first when there are any, then a length that ends b
 test('focus holds messages and notices back, shows a count, and can always be ended', () => {
   const focused = {
     ...base,
-    focus: { until: at(15, 25), task: null },
+    focus: { until: at(15, 25), task: null, note: null },
     calendar: { status: 'busy' as const, until: at(15, 25), next: null, manual: true },
     inbox: [msg(), msg({ id: 2 })],
     notices: [{ id: 'n1', kind: 'booked' as const, contact: 'Anna', start: at(15, 40), local: false }],
@@ -246,7 +246,7 @@ test('focus holds messages and notices back, shows a count, and can always be en
   assert.deepEqual(labels(render({ ...focused, calendar: { status: 'unavailable' } }, home, now)).slice(0, 1), [
     'End focus now',
   ])
-  const onTask = { ...focused, focus: { until: at(15, 25), task: 'Write report' } }
+  const onTask = { ...focused, focus: { until: at(15, 25), task: 'Write report', note: null } }
   assert.match(render(onTask, home, now).header, /^Focus till 15:25 · 25 min left\nWrite report\n/)
   // A preview opened from the focus screen (running late) is still shown.
   assert.deepEqual(labels(render(focused, { screen: 'preview', preview }, now)), ['Send', 'Back'])
@@ -255,10 +255,41 @@ test('focus holds messages and notices back, shows a count, and can always be en
   assert.deepEqual(settle(focused, { screen: 'focus' }), home)
 })
 
+test('the note of the task in focus is read page by page, and only Urgent interrupts it', () => {
+  const focus = { until: at(15, 25), task: 'Deck', note: 'Open with the numbers.\n\nThen the ask.' }
+  const focused = {
+    ...base,
+    focus,
+    calendar: { status: 'busy' as const, until: at(15, 25), next: null, manual: true },
+    inbox: [msg()],
+  }
+  assert.deepEqual(labels(render(focused, home, now)), ['Read note', 'End focus now', 'Open queue (1)', 'Exit'])
+  const first = render(focused, { screen: 'note', page: 0 }, now)
+  assert.equal(first.header, 'Deck · 1/2\nOpen with the numbers.')
+  assert.deepEqual(labels(first), ['More', 'Back'])
+  assert.deepEqual(first.items[0]?.action, { type: 'go', nav: { screen: 'note', page: 1 } })
+  const last = render(focused, { screen: 'note', page: 9 }, now)
+  assert.equal(last.header, 'Deck · 2/2\nThen the ask.')
+  assert.deepEqual(labels(last), ['From start', 'Back'])
+  // Easy read breaks the note into short lines, as it does for messages.
+  const easy = render(
+    { ...focused, easyRead: true, focus: { ...focus, note: 'Open with the numbers, then make the ask.' } },
+    { screen: 'note', page: 0 },
+    now,
+  )
+  assert.equal(easy.header, 'Deck · 1/1\nOpen with the numbers,\nthen make the ask.')
+  const urgent = render({ ...focused, inbox: [msg({ urgent: true })] }, { screen: 'note', page: 0 }, now)
+  assert.match(urgent.header, /^URGENT · /)
+  // The note goes away with the focus session, or with the task.
+  assert.deepEqual(settle({ ...focused, focus: null }, { screen: 'note', page: 1 }), home)
+  assert.deepEqual(settle({ ...focused, focus: { ...focus, note: null } }, { screen: 'note', page: 1 }), home)
+  assert.deepEqual(settle(focused, { screen: 'note', page: 1 }), { screen: 'note', page: 1 })
+})
+
 test('the queue can be opened during focus, and closes again by itself', () => {
   const focused = {
     ...base,
-    focus: { until: at(15, 25), task: null },
+    focus: { until: at(15, 25), task: null, note: null },
     calendar: { status: 'busy' as const, until: at(15, 25), next: null, manual: true },
     inbox: [msg(), msg({ id: 2 })],
   }
@@ -425,7 +456,7 @@ test('urgent notices and messages get through focus; ordinary ones stay held', (
   }
   const focused = {
     ...base,
-    focus: { until: at(15, 25), task: null },
+    focus: { until: at(15, 25), task: null, note: null },
     calendar: { status: 'busy' as const, until: at(15, 25), next: null, manual: true },
     inbox: [msg({ id: 1, urgent: true }), msg({ id: 2, contact: 'Bob' })],
     notices: [{ id: 'n1', kind: 'booked' as const, contact: 'Bob', start: at(15, 40), local: false }, urgentNotice],
@@ -599,7 +630,7 @@ test('pasted text is read page by page, before pairing and offline too', () => {
   const booked: Notice = { id: 'n1', kind: 'booked', contact: 'Bob', start: at(15, 40), local: false }
   assert.match(pageAt(0, { ...waiting, notices: [booked] }).header, /^Bob picked 15:40/)
   assert.match(pageAt(0, { ...waiting, inbox: [msg({ urgent: true })] }).header, /^URGENT · Anna/)
-  const focused = { ...waiting, focus: { until: at(15, 25), task: null }, notices: [booked] }
+  const focused = { ...waiting, focus: { until: at(15, 25), task: null, note: null }, notices: [booked] }
   assert.equal(pageAt(0, focused).header, '1/6\nDecisions:\n2 messages waiting')
 })
 

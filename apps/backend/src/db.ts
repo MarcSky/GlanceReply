@@ -95,7 +95,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,
   title TEXT NOT NULL,
-  created INTEGER NOT NULL
+  created INTEGER NOT NULL,
+  day TEXT,
+  note TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS tasks_user ON tasks(user_id, id);
 CREATE TABLE IF NOT EXISTS followups (
@@ -148,6 +150,8 @@ export function openDb(path: string) {
     ['users', 'onboarded', 'INTEGER NOT NULL DEFAULT 0'],
     ['users', 'urgent_hint', 'INTEGER NOT NULL DEFAULT 0'],
     ['replies', 'urgent', 'INTEGER'],
+    ['tasks', 'day', 'TEXT'],
+    ['tasks', 'note', "TEXT NOT NULL DEFAULT ''"],
   ] as const)
     if (!has.get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
   const cache = new Map<string, StatementSync>()

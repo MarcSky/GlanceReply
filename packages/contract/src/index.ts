@@ -39,7 +39,12 @@ export type BusyRequest =
 // A task is a line of text. Completing it deletes it.
 export type Task = { id: number; title: string }
 
-export type Focus = { until: number; task: string | null }
+// A task as the Mini App plans it. `day` is a date (YYYY-MM-DD) in the wearer's time zone, or null for any day.
+// `note` is the wearer's own text, read on the glasses during a focus session on this task.
+export type PlannedTask = Task & { day: string | null; note: string }
+
+// `note` is the note of the task in focus, or null when there is nothing to read.
+export type Focus = { until: number; task: string | null; note: string | null }
 
 // A contact the wearer promised to answer later.
 export type FollowUp = { id: number; contact: string }
@@ -96,6 +101,7 @@ export type ReadyState = {
   inbox: InboxMessage[]
   bookings: Booking[]
   notices: Notice[]
+  // Only the tasks that are due: planned for today or earlier, or for any day.
   tasks: Task[]
   followUps: FollowUp[]
 }
@@ -160,7 +166,7 @@ export type Me = {
   calendar: 'connected' | 'not_connected'
   calendars: CalendarEntry[]
   settings: Settings
-  tasks: Task[]
+  tasks: PlannedTask[]
   today: Today
 }
 
