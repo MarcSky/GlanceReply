@@ -1,5 +1,9 @@
 import type { ErrorBody, GoogleConnect, Me, SettingsPatch, UrgentPrice } from '@glancereply/contract'
-import { type Bucket, bucketOf, dateLabel, planDays } from './days.ts'
+// The parts this page shares with the phone page of the glasses app: the focus week, the Easy read cards
+// and the styles. They live with the glasses app, which owns how text is broken into lines on the lens.
+import '../../glasses/src/kit.css'
+import { el, focusWeek, say, TASK_TITLE_MAX, textSection, weekSection } from '../../glasses/src/kit.ts'
+import { type Bucket, bucketOf, dateLabel, greeting, planDays } from './days.ts'
 
 type WebApp = {
   initData: string
@@ -14,15 +18,13 @@ const API = String(import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')
 const app = document.getElementById('app') as HTMLElement
 const heading = document.getElementById('title') as HTMLElement
 const tabs = document.getElementById('tabs') as HTMLElement
-const toast = document.getElementById('toast') as HTMLElement
 
 const ERRORS: Record<string, string> = {
   bad_code: 'Wrong or expired code.',
   locked: 'Too many attempts. Try again in 15 minutes.',
-  invalid_settings:
-    'Check the values: the day and the break must start before they end, call 10–180 min, gap 0–60 min, at least one day with calls.',
-  too_many: 'Too many tasks. Finish one first.',
-  unauthorized: 'Open this page from the GlanceReply bot in Telegram.',
+  invalid_settings: 'Check the hours, call length (10–180) and gap (0–60).',
+  too_many: 'Too many tasks.',
+  unauthorized: 'Open from the bot in Telegram.',
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -36,23 +38,6 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return json
 }
 
-function say(text: string) {
-  toast.textContent = text
-  setTimeout(() => {
-    if (toast.textContent === text) toast.textContent = ''
-  }, 4000)
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> = {},
-  ...children: (Node | string | null)[]
-): HTMLElementTagNameMap[K] {
-  const e = Object.assign(document.createElement(tag), props)
-  e.append(...children.filter((c): c is Node | string => c !== null))
-  return e
-}
-
 const confirm = (message: string) =>
   new Promise<boolean>((ok) => (tg ? tg.showConfirm(message, ok) : ok(window.confirm(message))))
 
@@ -61,7 +46,7 @@ const field = (text: string, input: HTMLElement) => el('label', {}, text, input)
 async function act(fn: () => Promise<unknown>, done: string) {
   try {
     await fn()
-    say(done)
+    if (done) say(done)
     await load()
   } catch (e) {
     say(e instanceof Error ? e.message : String(e))
@@ -79,25 +64,17 @@ function todaySection(me: Me) {
     ? `Focus till ${hm(today.focus.until)}${today.focus.task ? `: ${today.focus.task}` : ''}`
     : cal.status === 'busy'
       ? `Busy till ${hm(cal.until)}`
-      : cal.status === 'free'
-        ? 'Free now'
-        : cal.status === 'unavailable'
-          ? 'The calendar cannot be read right now, so free time is unknown.'
-          : 'No calendar connected. Only calls booked in GlanceReply are known.'
+      : null
   const line = (text: string) => el('p', { className: 'line' }, text)
   const day = planDays(me.today.now, me.settings.timeZone)[0]?.value ?? ''
   const due = me.tasks.filter((task) => task.day !== null && bucketOf(task.day, day) === 'today').length
-  return el(
-    'section',
-    {},
-    el('h2', {}, 'Today'),
-    el('p', { className: today.focus || cal.status === 'busy' || cal.status === 'free' ? 'pill' : 'hint' }, status),
-    ...today.timeline.map((e) => line(`${hm(e.start)}–${hm(e.end)}  ${e.kind === 'busy' ? 'Busy' : 'Free'}`)),
+  const lines = [
     ...today.bookings.map((b) => line(`${dayClock.format(b.start)}  Call: ${b.contact}`)),
     today.followUps.length ? line(`Reply to: ${today.followUps.map((f) => f.contact).join(', ')}`) : null,
-    today.waiting ? line(`Messages waiting on the glasses: ${today.waiting}`) : null,
     due ? line(`Tasks for today: ${due}`) : null,
-  )
+  ].filter((l) => l !== null)
+  if (!status && !lines.length) return null
+  return el('section', {}, el('h2', {}, 'Today'), status ? el('p', { className: 'pill' }, status) : null, ...lines)
 }
 
 type Choice = { value: string; label: string; checked: boolean }
@@ -133,7 +110,7 @@ function tasksPage(me: Me) {
   const days = planDays(me.today.now, me.settings.timeZone)
   const today = days[0]?.value ?? ''
   const title = el('input', {
-    maxLength: 60,
+    maxLength: TASK_TITLE_MAX,
     placeholder: 'What needs doing?',
     autocomplete: 'off',
     value: draft.title,
@@ -170,7 +147,7 @@ function tasksPage(me: Me) {
       bucket = bucketOf(planned, today)
       draft.title = ''
       draft.note = ''
-    }, 'Task added.')
+    }, 'Task added')
   }
   title.onkeydown = (event) => {
     if (event.key === 'Enter') add()
@@ -192,10 +169,11 @@ function tasksPage(me: Me) {
             ? el('details', {}, el('summary', {}, task.title), el('p', { className: 'hint note' }, task.note))
             : el('span', {}, task.title),
           el('button', {
-            className: 'secondary',
-            textContent: 'Done',
+            className: 'secondary icon',
+            textContent: '✓',
+            title: 'Done',
             ariaLabel: `Done: ${task.title}`,
-            onclick: () => void act(() => call('DELETE', `/tasks/${task.id}`), 'Done.'),
+            onclick: () => void act(() => call('DELETE', `/tasks/${task.id}`), 'Done ✓'),
           }),
         ),
       ]
@@ -222,66 +200,60 @@ function tasksPage(me: Me) {
   }
   return [
     filter,
-    el(
-      'section',
-      {},
-      ...rows,
-      rows.length
-        ? null
-        : el('p', { className: 'hint' }, bucket === 'today' ? 'Nothing planned for today.' : 'Nothing here.'),
-    ),
+    el('section', {}, ...rows, rows.length ? null : el('p', { className: 'hint' }, 'No tasks')),
     el(
       'section',
       {},
       el('h2', {}, 'New task'),
       el(
-        'p',
-        { className: 'hint' },
-        'Pick the day. From that day on, the glasses offer the task when you start Focus. A task you did not finish stays on the Today list.',
+        'div',
+        { className: 'row task' },
+        title,
+        el('button', { className: 'icon', textContent: '+', title: 'Add task', ariaLabel: 'Add task', onclick: add }),
       ),
-      el('div', { className: 'row task' }, title, el('button', { textContent: 'Add', onclick: add })),
       day,
-      el(
-        'details',
-        { open: draft.note !== '' },
-        el('summary', {}, 'Add a note to read on the glasses'),
-        el('p', { className: 'hint' }, 'During Focus on this task, pick "Read note" on the glasses.'),
-        note,
-      ),
+      el('details', { open: draft.note !== '' }, el('summary', {}, '+ Note'), note),
     ),
   ]
 }
 
+// Where the bot is added and allowed to reply. It lives in Telegram's own settings, which no link can open.
+const CHATBOTS = 'Settings → Telegram Business → Chatbots'
+
 function telegramSection(me: Me) {
-  const status =
+  const [status, fix] =
     me.telegram === 'connected'
-      ? 'Connected. GlanceReply can read and answer the chats you allowed.'
+      ? ['✓ Connected', null]
       : me.telegram === 'no_reply_right'
-        ? 'Connected without permission to reply. In Telegram Business → Chatbots, allow the bot to reply to messages.'
-        : 'Not connected. In Telegram: Settings → Telegram Business → Chatbots, add this bot and choose the chats it may access.'
+        ? ['Cannot reply', `${CHATBOTS} → Reply to messages`]
+        : ['Not connected', `${CHATBOTS} → add this bot`]
   return el(
     'section',
     {},
     el('h2', {}, 'Telegram'),
-    el('p', { className: 'hint' }, status),
+    el('p', { className: 'pill' }, status),
+    fix ? el('p', { className: 'line' }, fix) : null,
     me.telegram === 'not_connected'
       ? null
       : el('button', {
           className: 'danger',
+          // Says what it stops, in the words of the worry it answers.
           textContent: 'Stop reading my chats',
           onclick: () =>
-            void act(
-              () => call('DELETE', '/integrations/telegram'),
-              'Stopped. Also remove the bot in Telegram Business → Chatbots.',
-            ),
+            void act(() => call('DELETE', '/integrations/telegram'), `Stopped. Remove the bot in ${CHATBOTS}`),
         }),
   )
 }
 
-const PRACTICE_SENT = 'A practice message is on your glasses. Reply to it with two taps.'
+const PRACTICE_SENT = 'Practice message sent'
 
 function pairSection(first: boolean) {
-  const input = el('input', { inputMode: 'numeric', maxLength: 6, placeholder: '6-digit code', autocomplete: 'off' })
+  const input = el('input', {
+    inputMode: 'numeric',
+    maxLength: 6,
+    placeholder: 'Code from the glasses',
+    autocomplete: 'off',
+  })
   // A wrong attempt counts toward the lockout, so the same code is never sent twice in a row.
   let submitted = ''
   const pair = () => {
@@ -290,7 +262,7 @@ function pairSection(first: boolean) {
     submitted = code
     void act(
       () => call('POST', '/pair/confirm', { code, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-      first ? `Glasses paired. ${PRACTICE_SENT}` : 'Glasses paired.',
+      first ? `Glasses paired. ${PRACTICE_SENT}` : 'Glasses paired',
     )
   }
   input.oninput = () => {
@@ -301,13 +273,17 @@ function pairSection(first: boolean) {
     'section',
     {},
     el('h2', {}, 'Glasses'),
-    el('p', { className: 'hint' }, 'Open GlanceReply on your G2 and enter the code it shows.'),
-    el('div', { className: 'row' }, input, el('button', { textContent: 'Pair', onclick: pair })),
+    el(
+      'div',
+      { className: 'row' },
+      input,
+      el('button', { className: 'icon', textContent: '→', title: 'Pair', ariaLabel: 'Pair', onclick: pair }),
+    ),
     first
       ? null
       : el('button', {
           className: 'secondary',
-          textContent: 'Send a practice message to the glasses',
+          textContent: '📨 Practice message',
           onclick: () => void act(() => call('POST', '/practice'), PRACTICE_SENT),
         }),
   )
@@ -318,18 +294,14 @@ function telegramStep(me: Me) {
     'section',
     {},
     el('h2', {}, 'Telegram'),
-    el(
-      'p',
-      { className: 'hint' },
-      me.telegram === 'no_reply_right'
-        ? 'Almost there. In Telegram Business → Chatbots, turn on "Reply to messages" for this bot.'
-        : 'In Telegram open Settings → Telegram Business → Chatbots, add this bot and pick the chats it may answer. Then come back here.',
-    ),
+    me.telegram === 'no_reply_right'
+      ? el('p', { className: 'line' }, `${CHATBOTS} → Reply to messages`)
+      : el('ol', {}, el('li', {}, CHATBOTS), el('li', {}, 'Add this bot'), el('li', {}, 'Pick chats, allow replies')),
     el('button', {
-      textContent: 'Check',
+      textContent: '↻ Check',
       onclick: () =>
         void load().then((next) => {
-          if (next?.setup !== 'done') say('Not connected yet.')
+          if (next?.setup !== 'done') say('Not connected yet')
         }),
     }),
   )
@@ -362,8 +334,8 @@ const storage = {
   },
 }
 
-const LINK_HINT =
-  'Works once, for 10 minutes. Do not share it: whoever opens it connects their calendar to your account.'
+// Whoever opens the link connects their calendar to this account, so the warning stays.
+const LINK_HINT = 'One use, 10 min. Do not share.'
 
 // Safari (Telegram on iOS and macOS) lets a tap write to the clipboard only synchronously. Handing ClipboardItem
 // a promise keeps the tap's permission while the link loads. Other browsers fall back to writeText.
@@ -389,7 +361,7 @@ function copyLinkButton() {
   const box = el('div')
   const button = el('button', {
     className: 'secondary',
-    textContent: 'Copy connect link',
+    textContent: '📋 Copy link',
     onclick: () => {
       const link = call<GoogleConnect>('POST', '/google/connect').then(({ url }) => url)
       void copyLink(link)
@@ -410,16 +382,11 @@ function calendarSection(me: Me, suggest = false) {
     return el(
       'section',
       {},
-      el('h2', {}, suggest ? 'Next: your calendar' : 'Google Calendar'),
-      el(
-        'p',
-        { className: 'hint' },
-        suggest
-          ? 'Connect Google Calendar and your replies carry times that are really free. Until then, set Busy on the glasses when a meeting starts.'
-          : 'Not connected. Without it, replies carry times only while you set Busy on the glasses, and calls are saved in GlanceReply only.',
-      ),
+      el('h2', {}, 'Google Calendar'),
+      // The one line kept at the moment of consent: what is read, and what is written.
+      el('p', { className: 'hint' }, 'Reads only busy and free times. Adds only the calls people book.'),
       el('button', {
-        textContent: 'Connect Google Calendar',
+        textContent: 'Connect',
         onclick: () =>
           void call<GoogleConnect>('POST', '/google/connect')
             .then(({ url }) => (tg ? tg.openLink(url) : window.open(url, '_blank')))
@@ -441,22 +408,19 @@ function calendarSection(me: Me, suggest = false) {
     'section',
     {},
     el('h2', {}, 'Google Calendar'),
-    el(
-      'p',
-      { className: 'hint' },
-      'Connected. GlanceReply reads only busy and free times, and adds calls people book. Tick the calendars that make you busy.',
-    ),
+    el('p', { className: 'pill' }, '✓ Connected'),
+    el('h3', {}, 'Count as busy'),
     ...me.calendars.map((c) =>
       field(c.name, el('input', { type: 'checkbox', checked: c.selected, name: 'calendar', value: c.id })),
     ),
     field(
-      'Show focus sessions in the calendar as "Focus time"',
+      'Add focus sessions to the calendar',
       el('input', { type: 'checkbox', checked: me.settings.focusEvent, name: 'focus-event' }),
     ),
     el('button', {
       className: 'danger',
-      textContent: 'Disconnect calendar',
-      onclick: () => void act(() => call('DELETE', '/integrations/calendar'), 'Calendar disconnected.'),
+      textContent: 'Disconnect',
+      onclick: () => void act(() => call('DELETE', '/integrations/calendar'), 'Calendar disconnected'),
     }),
   )
 }
@@ -471,7 +435,8 @@ const WEEK = [
   [0, 'Sun'],
 ] as const
 
-const save = (patch: SettingsPatch) => void act(() => call('PATCH', '/settings', patch), 'Saved.')
+// A switch that saves on tap shows its new state itself, so it passes no message.
+const save = (patch: SettingsPatch, done = 'Saved') => void act(() => call('PATCH', '/settings', patch), done)
 
 function callTimesSection(me: Me) {
   const s = me.settings
@@ -499,15 +464,13 @@ function callTimesSection(me: Me) {
     'section',
     {},
     el('h2', {}, 'Call times'),
-    el('p', { className: 'hint' }, 'A reply offers a call only on these days and inside these hours.'),
     days,
     span('Hours', dayStart, dayEnd),
-    span('Break', breakStart, breakEnd),
-    el('p', { className: 'hint' }, 'No call is offered during the break. Leave both empty for none.'),
+    span('Break, no calls', breakStart, breakEnd),
     field('Call length, min', callMinutes),
     field('Gap between meetings, min', bufferMinutes),
     field('Time zone', timeZone),
-    field('Add the time zone to times, as in "15:30 (GMT+4)"', tzSuffix),
+    field('Show zone: 15:30 (GMT+4)', tzSuffix),
     el('button', {
       textContent: 'Save',
       onclick: () => {
@@ -534,33 +497,15 @@ function callTimesSection(me: Me) {
 }
 
 function readingPage(me: Me) {
-  const easyRead = el('input', { type: 'checkbox', checked: me.settings.easyRead })
-  easyRead.onchange = () => save({ easyRead: easyRead.checked })
-  const item = (name: string, text: string) => el('p', { className: 'line' }, el('b', {}, name), ` ${text}`)
-  return [
+  const section = textSection(me.settings.easyRead, (easyRead) => save({ easyRead }, ''))
+  section.append(
     el(
-      'section',
-      {},
-      el('h2', {}, 'Easy read'),
-      field('Short lines on the glasses', easyRead),
-      el(
-        'p',
-        { className: 'hint' },
-        'Text comes in lines of about four words, which are easier to read with dyslexia (Schneps et al., 2013). It does not make reading faster.',
-      ),
+      'p',
+      { className: 'hint' },
+      'To read any text, paste it in GlanceReply inside the Even Realities app. It stays on your phone.',
     ),
-    el(
-      'section',
-      {},
-      el('h2', {}, 'What you can read'),
-      item('Messages.', 'A long one comes page by page. Pick More to go on.'),
-      item('Task notes.', 'Add a note to a task. During Focus on it, pick Read note.'),
-      item(
-        'Any text.',
-        'In the Even Realities app, open GlanceReply and paste the text there. It stays on your phone.',
-      ),
-    ),
-  ]
+  )
+  return [section]
 }
 
 function urgentSection(me: Me) {
@@ -574,18 +519,8 @@ function urgentSection(me: Me) {
       checked: me.settings.urgentPrice === stars,
     })),
   )
-  price.onchange = () => save({ urgentPrice: Number(checkedIn(price)[0]) as UrgentPrice })
-  return el(
-    'section',
-    {},
-    el('h2', {}, 'Urgent'),
-    el(
-      'p',
-      { className: 'hint' },
-      'While you are busy, your replies carry an Urgent button. A contact who pays gets through at once, even during Focus. You can give the Stars back from the glasses.',
-    ),
-    price,
-  )
+  price.onchange = () => save({ urgentPrice: Number(checkedIn(price)[0]) as UrgentPrice }, '')
+  return el('section', {}, el('h2', {}, 'Urgent'), el('h3', {}, 'Price to reach you while busy'), price)
 }
 
 function accountSection() {
@@ -595,12 +530,10 @@ function accountSection() {
     el('h2', {}, 'Account'),
     el('button', {
       className: 'danger',
-      textContent: 'Delete my GlanceReply data',
+      textContent: '🗑 Delete all data',
       onclick: () =>
-        void confirm(
-          'Delete all GlanceReply data and unpair your glasses? Calls already added to your calendar stay there.',
-        ).then((yes) => {
-          if (yes) void act(() => call('DELETE', '/account'), 'All GlanceReply data deleted.')
+        void confirm('Delete all data and unpair the glasses?').then((yes) => {
+          if (yes) void act(() => call('DELETE', '/account'), 'All data deleted')
         }),
     }),
   )
@@ -629,7 +562,7 @@ function open(next: Route) {
 function todayPage(me: Me) {
   if (me.setup !== 'done') return setupPage({ ...me, setup: me.setup })
   const suggest = me.calendar === 'not_connected' && storage.get(DISMISSED) !== '1'
-  return [suggest ? calendarSection(me, true) : null, todaySection(me)]
+  return [suggest ? calendarSection(me, true) : null, weekSection(focusWeek(me.today.week) ?? []), todaySection(me)]
 }
 
 const PAGES: Record<Route, (me: Me) => (HTMLElement | null)[]> = {
@@ -645,7 +578,11 @@ function show(me: Me) {
   // The setup steps have no tabs, and deleting the account leads back to them.
   const setup = me.setup !== 'done'
   if (setup) route = 'today'
-  heading.textContent = route === 'today' ? 'GlanceReply' : TABS[route][0]
+  heading.textContent = setup
+    ? 'GlanceReply'
+    : route === 'today'
+      ? greeting(me.today.now, me.settings.timeZone)
+      : TABS[route][0]
   tabs.replaceChildren(
     ...(setup ? [] : (Object.keys(TABS) as Route[])).map((to) => {
       const [label, icon] = TABS[to]

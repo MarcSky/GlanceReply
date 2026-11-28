@@ -23,3 +23,9 @@ export function bucketOf(day: string | null, today: string): Bucket {
   if (day === null) return 'any'
   return day <= today ? 'today' : 'upcoming'
 }
+
+// The Today heading: a greeting by the hour in the wearer's time zone.
+export function greeting(now: number, timeZone: string): string {
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone }).format(now))
+  return hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening'
+}

@@ -2,6 +2,9 @@ import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
 import type { BusyRequest, ErrorBody, PairStart, Preview, SendResult, State } from '@glancereply/contract'
 import { createDriver } from './driver.ts'
 import { TEXT } from './i18n.ts'
+import './kit.css'
+import './phone.css'
+import { createPhone } from './phone.ts'
 import {
   type Action,
   type Nav,
@@ -68,9 +71,15 @@ function setReading(next: Reading | null) {
   reading = next
 }
 
-const driver = createDriver(bridge, (index) => void act(driver.current()?.items[index]?.action))
+const driver = createDriver(bridge, (action) => void act(action))
+const phone = createPhone({ call, refresh })
 
-const draw = () => void driver.show(render(view, nav, Date.now(), reading))
+// The lens and the page on the phone are drawn from the same state.
+const draw = () => {
+  const now = Date.now()
+  void driver.show(render(view, nav, now, reading))
+  phone.show(view, now)
+}
 
 function go(next: Nav) {
   nav = next

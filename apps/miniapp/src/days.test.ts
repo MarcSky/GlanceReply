@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bucketOf, planDays } from './days.ts'
+import { bucketOf, greeting, planDays } from './days.ts'
 
 const at = (iso: string) => Date.parse(iso)
 
@@ -32,4 +32,11 @@ test('a task falls into one list by its day', () => {
   assert.equal(bucketOf('2026-11-20', '2026-11-25'), 'today')
   assert.equal(bucketOf('2026-11-25', '2026-11-25'), 'today')
   assert.equal(bucketOf('2026-11-26', '2026-11-25'), 'upcoming')
+})
+
+test('the greeting follows the hour in the wearer time zone', () => {
+  // 09:00 UTC is 13:00 in Dubai and 04:00 in New York.
+  assert.equal(greeting(at('2026-11-27T09:00:00Z'), 'Asia/Dubai'), 'Good afternoon')
+  assert.equal(greeting(at('2026-11-27T09:00:00Z'), 'America/New_York'), 'Good evening')
+  assert.equal(greeting(at('2026-11-27T04:00:00Z'), 'Asia/Dubai'), 'Good morning')
 })

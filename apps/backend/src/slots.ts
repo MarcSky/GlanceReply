@@ -96,23 +96,6 @@ export function computeSlots(blocks: Interval[], now: number, settings: SlotSett
   return slots
 }
 
-// The rest of today: merged busy blocks, and the free windows left inside working hours.
-export function timeline(blocks: Interval[], now: number, settings: SlotSettings) {
-  const dayEnd = startOfDay(now, settings.timeZone, 1)
-  const busy = blocks
-    .filter((b) => b.end > now && b.start < dayEnd)
-    .map((b) => ({ start: Math.max(b.start, now), end: Math.min(b.end, dayEnd), kind: 'busy' as const }))
-  const workEnd = atLocal(now, settings.timeZone, settings.dayEnd)
-  const workStart = Math.max(now, atLocal(now, settings.timeZone, settings.dayStart))
-  let free: Interval[] =
-    settings.workDays.includes(weekday(now, settings.timeZone)) && workStart < workEnd
-      ? [{ start: workStart, end: workEnd }]
-      : []
-  const pause = breakOf(now, settings)
-  for (const cut of pause ? [...blocks, pause] : blocks) free = subtract(free, cut)
-  return [...busy, ...free.map((f) => ({ ...f, kind: 'free' as const }))].sort((a, b) => a.start - b.start)
-}
-
 export function lateSlot(busy: Interval[], booking: Interval, now: number, settings: SlotSettings) {
   const blocks = merge(subtract(busy, booking), settings.bufferMinutes * MIN)
   const target = booking.start + LATE_SHIFT

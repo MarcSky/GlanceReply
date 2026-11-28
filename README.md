@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="design/brand/cover.png" alt="A meeting seen through G2 glasses, with a message and three reply buttons in green" width="100%" />
+<img src="design/brand/cover.jpg" alt="Glasses with FOCUS TIME glowing green in the lenses: stay focused, reply at a glance, book calls in one tap" width="100%" />
 
 # GlanceReply
 
-**Telegram replies that know your calendar, on Even Realities G2.**
+**Answer Telegram from Even Realities G2, with times your calendar says are free.**
 
-Two taps on the ring answer a message with real free times. No phone, no talking.
+Two taps on the ring · no phone · no talking
 
 ![Even Realities G2](https://img.shields.io/badge/Even%20Realities-G2-22c55e)
 ![Telegram Business API](https://img.shields.io/badge/Telegram-Business%20API-26a5e4?logo=telegram&logoColor=white)
@@ -15,67 +15,115 @@ Two taps on the ring answer a message with real free times. No phone, no talking
 ![Node 22.13+](https://img.shields.io/badge/node-22.13%2B-3c873a?logo=nodedotjs&logoColor=white)
 ![Backend runtime dependencies: 0](https://img.shields.io/badge/backend%20runtime%20deps-0-22c55e)
 
-[One idea](#-one-idea) · [What it does](#-what-it-does) · [How it works](#-how-it-works) · [Guarantees](#-guarantees) · [Run locally](#-run-locally) · [Deploy](#-deploy) · [Roadmap](#-roadmap)
+[30 seconds](#-30-seconds) · [The idea](#-the-idea) · [See it](#-see-it) · [Features](#-features) · [Guarantees](#-guarantees) · [How it works](#-how-it-works) · [Run it](#-run-locally)
 
 </div>
 
 ---
 
-## ⚡ Thirty seconds in a meeting
+## ⚡ 30 seconds
 
-You are in a meeting. You cannot talk and you cannot take out your phone. Someone asks on Telegram for a call.
+| When… | GlanceReply… |
+|---|---|
+| 🤝 You are in a meeting and Anna asks for a call | shows her message on the lens, with replies ready |
+| 👆 You tap twice on the ring | sends from **your own** Telegram: *"Busy till 15:30. Free at:"* **`15:40`** **`16:20`** **`Tomorrow 09:00`** |
+| 📅 Anna taps a time | books it in your Google Calendar and shows *"Anna picked 15:40"* |
+| ⏱️ The meeting runs over | sends *"Running 10 min late. 15:50?"* in one tap and moves the event |
+| 🎯 You need deep work | holds messages for 25 / 50 / 90 min and gives them to you as one batch |
+
+> **Track:** 04 · AI Assistants & Work · also entered for *Best Telegram integration*
+> **For:** G2 owners who spend the day in meetings, lectures or on stage
+> **Built before 23 Nov 2026:** all except the reading help (pages, Easy read, pasted text), tasks by day, task notes and the tabbed Mini App
+
+## 🧩 The idea
+
+**One thing in front of your eyes at a time. Your calendar decides which.**
+
+| | Step | On the glasses |
+|:-:|---|---|
+| 1 | 🗂️ **Plan** | Tasks by day, each with an optional note |
+| 2 | 🛡️ **Protect** | Focus on a task: messages wait, replies offer only times after it |
+| 3 | 📖 **Read** | Notes, long messages and pasted text, one page at a time; Easy read for dyslexia |
+| 4 | 💬 **Reply** | Two taps, with times from the same calendar |
+
+One calendar drives both sides: it tells contacts when you are free, and tells Focus how long you have.
+
+## 👓 See it
+
+<img src="design/showcase/easy-read.png" alt="The same long message on the lens twice: in full lines, and with Easy read in short lines of about four words" width="100%" />
+
+<img src="design/showcase/urgent.png" alt="A Telegram reply with Urgent buttons priced in Stars, next to the lens showing that Sam paid 25 Stars to reach you, with Keep and Refund" width="100%" />
+
+<img src="design/showcase/reply.png" alt="Three lens screens in order: Anna asks for a call, the reply preview with offered times outlined on a strip of the afternoon, and a check mark when Anna picks 16:00" width="100%" />
+
+<img src="design/showcase/focus.png" alt="Three lens screens in order: a focus ring with 23 minutes left, the queue of waiting messages with a starred Urgent one, and the summary when focus ends" width="100%" />
+
+<img src="design/showcase/phone.png" alt="The phone page in the Even Realities app showing the focus session and a week of focus, next to the focus ring on the lens" width="100%" />
+
+<sub>Even Hub simulator, made-up data. `pnpm gallery` takes the shots, `pnpm showcase` builds these pictures.</sub>
+
+## ✨ Features
+
+### 💬 Reply
 
 | | |
 |---|---|
-| **1. Glance** | The glasses show the message with ready replies. |
-| **2. Two taps** | Your own Telegram account sends: *"Busy till 15:30 (GMT+4). Free for a call at:"* with buttons **`15:40`** **`16:20`** **`Tomorrow 09:00`** |
-| **3. They pick** | The contact taps a time. The call lands in your Google Calendar and the glasses say *"Anna picked 15:40"*. |
-| **4. Running over?** | One selection sends *"Running 10 min late. 15:50?"* and moves the event. |
+| 🗓️ **Calendar-aware times** | Free in your calendar, inside working hours, outside your daily break |
+| 👆 **One-tap booking** | The contact picks a button; one offer books at most one event |
+| ⏱️ **Running late** | +10 min to the contact, event moved |
+| 💬 **Later · Reply to** | *Later* returns the message after the meeting; *"Will reply later"* keeps the contact on a list for 7 days |
+| 🧪 **Practice message** | Arrives right after pairing; its reply goes to nobody |
+| 🖼️ **Day strip** | Your next hours; offered times outlined until taken, then solid |
 
-> **Track:** 04 · AI Assistants & Work, also entered for *Best Telegram integration*.
-> **For:** G2 owners who spend the day in in-person meetings, lectures or on stage.
-> **Built before 23 November 2026:** everything except the reading help (pages, Easy read, pasted text), tasks by day, task notes and the tabbed Mini App was written before the official build start.
+### 🎯 Focus
 
-## 🧩 One idea
+| | |
+|---|---|
+| ⭕ **Focus 25 / 50 / 90** | A ring with minutes left; messages wait as a count; nobody is answered for you |
+| ✅ **Tasks by day** | Today, one of the next 6 days, or any day; unfinished ones stay; done ones are deleted |
+| 📝 **Task notes** | Up to 2,000 characters, read on the lens during focus on that task |
+| 📥 **Queue** | Hold for the menu: ★ paid, ? asks for a call, minutes waited |
+| 📊 **Summary** | When a block ends: minutes focused, replies sent, calls booked, Stars, who you promised |
+| 🛑 **Ending focus** | Long-press menu, or tap "In focus" and confirm: a stray tap never ends it |
 
-**One thing in front of your eyes at a time, and your calendar decides which.**
+### 📖 Read
 
-A message costs more than the seconds it takes to read. You take out the phone, read a block of text, open the calendar, type an answer, and then find your way back to your work. With dyslexia, every one of these steps takes longer. GlanceReply does not try to make the steps faster. It takes them away:
+| | |
+|---|---|
+| 📄 **Pages** | Long messages page by page with **More**; replies on every page |
+| 🔤 **Easy read** | Lines of about four words, for dyslexia (Schneps et al., 2013, 103 students); same words, nothing rewritten |
+| 📋 **Pasted text** | Paste a summary on the phone, read it on the lens point by point; never leaves the phone |
 
-| | Step | What happens |
-|:-:|---|---|
-| 1 | **Plan** | In the Mini App you give each task a day and, if you like, a note: the steps, an outline, what to say. |
-| 2 | **Protect** | The calendar knows when you are free. You start Focus on a task from the glasses. Messages wait, and a reply offers only times after the session. |
-| 3 | **Read** | What you read on the glasses comes one page at a time: the note of your task, a long message, a pasted summary. With Easy read it comes in short lines. |
-| 4 | **Reply** | When a message does reach you, two taps answer it with times that the same calendar says are free. |
+### ⭐ Urgent (optional)
 
-The calendar is the one source for both sides. It tells your contacts when you can talk, and it tells Focus how much time you have before the next meeting. Tasks say what the free time is for. Easy read decides how every text is shown.
+| | |
+|---|---|
+| 💫 **Pay to get through** | During a busy block replies carry an **Urgent** button: 5, 10 or 25 Telegram Stars |
+| 🚨 **Breaks focus** | A paid message reaches you at once |
+| ↩️ **Refund** | Give the Stars back with one tap |
 
-## ✨ What it does
+### 📱 Phone and Mini App
 
-| | Feature | What you get |
-|:-:|---|---|
-| 🗓️ | **Calendar-aware replies** | Every offered time is free in your calendar, inside your working hours, outside your daily break. |
-| 👆 | **One-tap booking** | The contact picks a time with a button. One offer books at most one event. |
-| ⏱️ | **Running late** | One selection tells the contact and moves the event. |
-| 🎯 | **Focus 25 / 50 / 90 min** | Messages are held back and only the count is shown. Everything arrives as one batch when focus ends. Nobody is answered automatically. |
-| ✅ | **Tasks by day** | Add a task in the Mini App for today, for one of the next six days, or for any day. From its day on, the glasses offer it when focus starts, and a task you did not finish stays on the list. The glasses ask whether it is done. A finished task is deleted. |
-| 📝 | **Task notes** | A task can carry a note of up to 2,000 characters. During focus on that task, **Read note** shows it on the glasses page by page. |
-| 💬 | **Later and follow-ups** | *Later* brings a message back when the meeting ends. After *"Will reply later"* the contact stays on a short "Reply to" list for up to 7 days. |
-| ⭐ | **Urgent** | Optional. Replies sent during a busy block carry an **Urgent** button priced in Telegram Stars (5, 10 or 25). A contact who pays gets through at once, even during focus. You can give the Stars back with one tap. |
-| 🧪 | **Practice message** | The moment the glasses are paired, a practice message arrives. You try the two taps before connecting anything else. Its reply is sent to nobody. |
-| 📊 | **End-of-block summary** | When a meeting ends, the glasses say who you promised to answer, how many replies you sent and how many Stars came in. |
-| 📖 | **Read it all** | A long message is read page by page with **More**. The reply options stay on every page. |
-| 🔤 | **Easy read** | Optional. Messages, reply previews, task notes and pasted text come in short lines of about four words, which are easier to read with dyslexia. It follows a 2013 study of 103 students with dyslexia; it does not promise faster reading. |
-| 📋 | **Read pasted text** | Paste a meeting summary on the phone and read it on the glasses, one point per page. Works without Telegram. The text never leaves the phone. |
-| 📅 | **Today** | The Mini App opens on the rest of the day: busy blocks without titles, free windows, booked calls and follow-ups. |
-| 🧭 | **Five short tabs** | The Mini App has tabs at the bottom: Today, Tasks, Calendar, Reading and More. Each holds one subject, and the days with calls are one row of buttons. |
-
-Setup is two steps in the Mini App: pair the glasses, then connect Telegram. Google Calendar is a suggestion after that, not a requirement.
+| | |
+|---|---|
+| 📱 **Phone page** | In the Even Realities app: start focus on a task, your week, Easy read, paste text; light and dark |
+| 📈 **A week of focus** | Today's minutes, 7-day chart, messages held, Stars kept; no streaks, counts kept 2 weeks |
+| 🧭 **Five tabs** | Today · Tasks · Calendar · Reading · More |
+| ⚙️ **Setup** | Pair the glasses → connect Telegram → Google Calendar if you want it |
 
 > [!NOTE]
-> Urgent is covered by automated tests against a fake Telegram. It has not yet been run with real Stars on two real accounts.
-> The reading help and task notes are covered by automated tests. They have not yet been tried on real glasses or by a reader with dyslexia.
+> **Tested how:** Urgent against a fake Telegram, not yet with real Stars. Reading help and task notes by automated tests, not yet on real glasses or by a reader with dyslexia. Lens pictures in the Even Hub simulator, not yet on real glasses.
+
+## 🔒 Guarantees
+
+- ✋ **Nothing is sent without Send**, and the sent text is exactly the preview
+- 🔁 **Times are checked 3 times**: when shown, before sending, when the contact taps; no calendar read, no time offered
+- 1️⃣ **No double sends**, and one offer books at most one event
+- 🙈 **No message text** goes to an AI model or into logs, or is kept longer than needed
+- 📋 **Pasted text stays on the phone**; **task notes** are deleted with the task
+- 🔐 **Narrow Google access**: free/busy, your own events, the calendar list; tokens encrypted at rest
+- 📴 **No calendar?** Replies carry times only while you set **Busy 30 / 45 / 60** on the glasses; bookings are kept in GlanceReply
+- ⭐ **Only the contact pays for Urgent**; the amount is checked before Telegram charges, and the Stars go to you
 
 ## 🧭 How it works
 
@@ -88,28 +136,16 @@ flowchart LR
     API <--> GC["Google Calendar"]
 ```
 
-| Folder | Contents |
+| Folder | What |
 |---|---|
 | `packages/contract` | Shared request and response types |
-| `apps/backend` | Node 22 server with no runtime dependencies; storage is one SQLite file |
-| `apps/glasses` | Even Hub app for G2: a pure renderer, plus one module that touches the SDK |
-| `apps/miniapp` | Setup and settings page inside Telegram, served by the backend at `/app/` |
-
-## 🔒 Guarantees
-
-- **Nothing is sent without the Send tap**, and exactly the previewed text is sent.
-- **Every offered time is checked three times**: before it is shown, before it is sent, and when the contact taps it. If a connected calendar cannot be read, replies carry no time.
-- **A reply is never sent twice**, and one offer books at most one event.
-- **No message text goes to an AI model**, is stored longer than needed, or is written to logs.
-- **Pasted text stays on the phone.** It is never sent to the backend.
-- **A task note is your own text.** It is stored on the server only until the task is done, then deleted with the task. It is never written to logs or sent to an AI model.
-- **Google access is narrow**: free/busy, your own events and the calendar list. Tokens are encrypted at rest.
-- **Without Google Calendar**, replies carry a time only while you set **Busy 30 / 45 / 60 min** on the glasses. A picked call is then saved in GlanceReply, not in a calendar.
-- **Only the contact can pay for Urgent**, the amount is checked before Telegram takes the payment, and the Stars go to you.
+| `apps/backend` | Node 22, zero runtime dependencies, one SQLite file |
+| `apps/glasses` | Even Hub app: a pure renderer plus one module for the SDK |
+| `apps/miniapp` | Telegram Mini App, served by the backend at `/app/` |
 
 ## 🚀 Run locally
 
-Requires Node 22.13+ and pnpm.
+Node 22.13+ and pnpm.
 
 ```bash
 pnpm install
@@ -118,7 +154,7 @@ cp .env.example .env
 
 | Variable | Value |
 |---|---|
-| `BOT_TOKEN` | From @BotFather, with **Secretary Mode** (formerly Business Mode, under Bot Settings) switched on |
+| `BOT_TOKEN` | From @BotFather, with **Secretary Mode** (formerly Business Mode, under Bot Settings) on |
 | `ENCRYPTION_KEY` | `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth client (Web); redirect URI `PUBLIC_URL/google/callback` |
 | `PUBLIC_URL` | Public HTTPS address of the backend |
@@ -131,23 +167,25 @@ VITE_API_URL=https://your-backend VITE_BOT_NAME=@YourBot pnpm dev:glasses
 evenhub-simulator http://localhost:5173
 ```
 
-1. In @BotFather, set the Mini App URL to `PUBLIC_URL/app/`.
-2. In Telegram: **Settings → Telegram Business → Chatbots**, add the bot, choose chats, allow replies.
-3. The glasses show a code. Open the bot's Mini App and enter it. A practice message arrives on the glasses.
-4. Connect Google Calendar when the Mini App suggests it. Without a calendar, pick **Busy 30 / 45 / 60 min** on the glasses when a meeting starts.
+Or put `VITE_API_URL` and `VITE_BOT_NAME` in `.env` and run `make g2`: glasses dev server and simulator together, Ctrl+C stops both.
 
-Keep real tokens, domains and server names in `.env` and in your shell, never in a committed file.
+1. @BotFather → Mini App URL = `PUBLIC_URL/app/`
+2. Telegram → **Settings → Telegram Business → Chatbots** → add the bot, choose chats, allow replies
+3. Enter the code from the glasses in the Mini App → a practice message arrives
+4. Connect Google Calendar, or use **Busy 30 / 45 / 60** on the glasses
+
+Real tokens, domains and server names live in `.env` and your shell, never in a committed file.
 
 ## 📦 Deploy
 
 <details>
-<summary><b>Server: two containers with Docker Compose</b></summary>
+<summary><b>Server: Docker Compose (backend + Caddy for HTTPS)</b></summary>
 
 <br/>
 
-`deploy/compose.yml` runs the backend and Caddy, which serves HTTPS and gets the certificate. Point a domain at the server. In Cloudflare, set the record to **DNS only** so Caddy can get its certificate.
+Point a domain at the server. In Cloudflare, set the record to **DNS only** so Caddy can get its certificate.
 
-One-time server setup, as root:
+One-time setup, as root:
 
 ```bash
 curl -fsSL https://get.docker.com | sh
@@ -157,13 +195,13 @@ echo '/swapfile none swap sw 0 0' >> /etc/fstab
 mkdir -p /opt/glancereply
 ```
 
-Put the production `.env` at `/opt/glancereply/.env`, with `PUBLIC_URL=https://your-domain` and a `WEBHOOK_SECRET`. Then deploy from your machine:
+Production `.env` goes to `/opt/glancereply/.env`, with `PUBLIC_URL=https://your-domain` and a `WEBHOOK_SECRET`. Then, from your machine:
 
 ```bash
 DEPLOY_HOST=root@your-server ./deploy/deploy.sh
 ```
 
-The script copies the code with `rsync`, builds the image on the server and restarts the containers. The image runs as a non-root user and keeps its SQLite database in a Docker volume. Run a single instance: SQLite is the only store.
+`rsync` → image built on the server → containers restarted. Non-root user, SQLite in a Docker volume, one instance only.
 
 </details>
 
@@ -176,9 +214,9 @@ The script copies the code with `rsync`, builds the image on the server and rest
 VITE_API_URL=https://your-backend VITE_BOT_NAME=@YourBot pnpm pack:glasses
 ```
 
-The package may only call the backend named in `VITE_API_URL`: the build writes that origin into the packed manifest. `apps/glasses/app.json` in the repository keeps a placeholder.
+The package may call only the backend in `VITE_API_URL` (the build writes it into the packed manifest; `apps/glasses/app.json` keeps a placeholder).
 
-Run `evenhub login` once, then publish from `apps/glasses`: `pnpm store:create` for the first upload (it sets the name, tagline and `icon.png`), `pnpm store:update` to change them later, and `evenhub upload glancereply.ehpk -m "<changes>"` for new versions.
+`evenhub login` once, then from `apps/glasses`: `pnpm store:create` (first upload: name, tagline, `icon.png`), `pnpm store:update` (change them), `evenhub upload glancereply.ehpk -m "<changes>"` (new version).
 
 </details>
 
@@ -189,18 +227,22 @@ pnpm test        # node:test, the real HTTP server against fake Telegram and Cal
 pnpm typecheck
 pnpm run lint    # Biome
 pnpm build
+pnpm gallery     # every glasses screen in the Even Hub simulator → design/lens (needs evenhub-simulator)
+pnpm showcase    # README pictures → design/showcase (needs Chrome; CHROME= sets its path)
 ```
 
 ## 🗺️ Roadmap
 
-- **Run Urgent with real Stars** on two real accounts.
-- **Try the reading help on real glasses** and with a reader with dyslexia.
-- **Line focus.** The current line bright and the others dim, like a reading ruler. Built only if the trial supports it.
+- ⭐ Urgent with real Stars on two real accounts
+- 🔤 Reading help on real glasses, with a reader with dyslexia
+- 🖼️ Lens pictures on real glasses: grey levels in daylight, image time over Bluetooth
+- 🌬️ More on the lens: a breathing break after focus, an agenda of the next hours, moving between time chips
+- 📏 Line focus (current line bright, others dim), only if the trial supports it
 
 ## 🚧 Limits
 
-- The glasses show nothing while GlanceReply is closed, and only one G2 app runs at a time.
-- Private chats only, those you allowed the bot, within 24 h of the contact's last message.
-- One Business bot per Telegram account.
-- Connecting the bot (Telegram Business → Chatbots) needs Telegram Premium on the wearer's account. Contacts need nothing.
-- English only.
+- Nothing on the glasses while GlanceReply is closed; one G2 app at a time
+- Private chats you allowed the bot, within 24 h of the contact's last message
+- One Business bot per Telegram account
+- Connecting the bot needs Telegram Premium on the wearer's account; contacts need nothing
+- English only

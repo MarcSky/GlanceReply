@@ -3,6 +3,7 @@ import type {
   CalendarEntry,
   ErrorCode,
   Focus,
+  FocusDay,
   FollowUp,
   Me,
   Notice,
@@ -14,6 +15,7 @@ import type {
   SendResult,
   Settings,
   SetupStep,
+  Span,
   State,
   Task,
   TelegramStatus,
@@ -22,17 +24,7 @@ import { hash, newCode, newId, newToken, seal, unseal, verifyInitData } from './
 import type { Db } from './db.ts'
 import type { Calendar } from './google.ts'
 import { dayPhrase, isCallRequest, lateText, options, type ReplyCtx, replyText, slotLabel, TEXT } from './replies.ts'
-import {
-  blockAt,
-  computeSlots,
-  type Interval,
-  lateSlot,
-  merge,
-  nextBusy,
-  slotValid,
-  subtract,
-  timeline,
-} from './slots.ts'
+import { blockAt, computeSlots, type Interval, lateSlot, merge, nextBusy, slotValid, subtract } from './slots.ts'
 import type {
   Button,
   CallbackQuery,
@@ -66,6 +58,8 @@ export type Deps = {
   key: Buffer
   botToken: string
   appUrl: string
+  // The picture sent with the /start greeting; without it the greeting is text only.
+  welcomePhoto?: string
   log: Log
   cacheMs?: number
 }
@@ -87,6 +81,9 @@ export const DEFAULT_SETTINGS: Settings = {
 }
 
 const DAY = 86_400_000
+const HOUR = 60 * MIN
+// More outlines than this cannot be told apart on the day strip.
+const OFFERS_MAX = 12
 const PAIR_TTL = 10 * MIN
 const LOCK_TTL = 15 * MIN
 const MAX_FAILS = 5
@@ -179,6 +176,7 @@ type UrgentRow = {
   valid_until: number | null
   charge: string | null
   url: string
+  paid: number | null
 }
 type ManualRow = { start_at: number; end_at: number; focus: number; task_id: number | null; event_id: string | null }
 type BookingRow = {
@@ -193,6 +191,8 @@ type BookingRow = {
 
 type BusyResult = { kind: 'ok'; busy: Interval[] } | { kind: 'not_connected' } | { kind: 'unavailable' }
 type CalendarContext = ReplyCtx & { settings: Settings; busy: Interval[] | null; block: Interval | null }
+// Telegram `initData` from the Mini App, or the device token of the glasses app.
+type Auth = { token: string | null; initData: string }
 type Recipient = { connection_id: string; chat_id: number; contact_id: number; contact: string }
 type NoticeBody = Notice extends infer N ? (N extends Notice ? Omit<N, 'id'> : never) : never
 
@@ -259,10 +259,16 @@ export function createService(deps: Deps) {
   const busyCache = new Map<number, { at: number; result: BusyResult }>()
   let lastPurge = Number.NEGATIVE_INFINITY
 
-  // The bot itself only answers /start, in its own private chat, with a button that opens the Mini App.
+  // The bot itself only answers /start, in its own private chat, with a picture and a button that opens the Mini App.
   async function greet(message: TgMessage) {
     if (message.chat.type !== 'private' || !/^\/start(@\w+)?(\s|$)/.test(message.text ?? '')) return
-    const ok = await telegram.appButton(message.chat.id, TEXT.welcome, TEXT.openApp, deps.appUrl)
+    const ok = await telegram.welcome(
+      message.chat.id,
+      deps.welcomePhoto ?? null,
+      TEXT.welcome,
+      TEXT.openApp,
+      deps.appUrl,
+    )
     if (!ok) log('start_failed')
   }
 
@@ -311,16 +317,67 @@ export function createService(deps: Deps) {
     )
 
   const focusOf = (userId: number, now: number): Focus | null => {
-    const row = db.get<{ end_at: number; title: string | null; note: string | null }>(
-      'SELECT b.end_at, t.title, t.note FROM manual_busy b LEFT JOIN tasks t ON t.id = b.task_id AND t.user_id = b.user_id WHERE b.user_id = ? AND b.focus = 1 AND b.end_at > ?',
+    const row = db.get<{ start_at: number; end_at: number; title: string | null; note: string | null }>(
+      'SELECT b.start_at, b.end_at, t.title, t.note FROM manual_busy b LEFT JOIN tasks t ON t.id = b.task_id AND t.user_id = b.user_id WHERE b.user_id = ? AND b.focus = 1 AND b.end_at > ?',
       userId,
       now,
     )
-    return row ? { until: row.end_at, task: row.title, note: row.note || null } : null
+    return row ? { until: row.end_at, task: row.title, note: row.note || null, start: row.start_at } : null
   }
 
   const plannedTasks = (userId: number) =>
     db.all<PlannedTask>(`SELECT id, title, day, note FROM tasks WHERE user_id = ? ${TASK_ORDER}`, userId)
+
+  // Adds to the wearer's day, in their time zone, so the Mini App can show a week of focus. Counts only: the
+  // messages themselves are deleted after two days, and nothing here says who wrote.
+  const addToDay = (user: UserRow, at: number, add: Partial<Omit<FocusDay, 'day'>>) =>
+    db.run(
+      'INSERT INTO focus_days (user_id, day, minutes, sessions, held, stars) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, day) DO UPDATE SET minutes = minutes + excluded.minutes, sessions = sessions + excluded.sessions, held = held + excluded.held, stars = stars + excluded.stars',
+      user.id,
+      localDate(at, settingsOf(user).timeZone),
+      add.minutes ?? 0,
+      add.sessions ?? 0,
+      add.held ?? 0,
+      add.stars ?? 0,
+    )
+
+  // A finished focus session is added to its day once, whatever ended it: its own time, the wearer, a new block,
+  // or a calendar meeting that runs on after it. `counted` marks the row, which stays for the block summary.
+  function countFocus(user: UserRow, now: number) {
+    const row = db.get<Pick<ManualRow, 'start_at' | 'end_at'>>(
+      'SELECT start_at, end_at FROM manual_busy WHERE user_id = ? AND focus = 1 AND counted = 0 AND end_at <= ?',
+      user.id,
+      now,
+    )
+    if (!row) return
+    const minutes = Math.round((row.end_at - row.start_at) / MIN)
+    // One transaction: the mark and the minutes are saved together or not at all, so a crash between them
+    // neither loses a session nor counts it twice.
+    db.tx(() => {
+      db.run('UPDATE manual_busy SET counted = 1 WHERE user_id = ?', user.id)
+      // A session started and ended within the same minute was a slip of the finger, not focus.
+      if (minutes < 1) return
+      const held =
+        db.get<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM messages WHERE user_id = ? AND connection_id != '${PRACTICE}' AND received BETWEEN ? AND ?`,
+          user.id,
+          row.start_at,
+          row.end_at,
+        )?.n ?? 0
+      addToDay(user, row.start_at, { minutes, sessions: 1, held })
+    })
+  }
+
+  function weekOf(user: UserRow, now: number): FocusDay[] {
+    const tz = settingsOf(user).timeZone
+    const days = Array.from({ length: 7 }, (_, i) => localDate(startOfDay(now, tz, i - 6), tz))
+    const rows = db.all<FocusDay>(
+      'SELECT day, minutes, sessions, held, stars FROM focus_days WHERE user_id = ? AND day >= ?',
+      user.id,
+      days[0] as string,
+    )
+    return days.map((day) => rows.find((r) => r.day === day) ?? { day, minutes: 0, sessions: 0, held: 0, stars: 0 })
+  }
 
   // What the glasses offer for focus. A task left unfinished on its day stays due, so nothing has to be moved.
   const dueTasks = (userId: number, today: string) =>
@@ -472,9 +529,15 @@ export function createService(deps: Deps) {
     const blocks = merge(busy, settings.bufferMinutes * MIN)
     const block = blockAt(blocks, now)
     const next = nextBusy(blocks, now)
+    // Without the buffer, so the strip shows the calendar as it is. Spans only: titles never leave Google.
+    const day = merge(busy, 0)
+      .filter((span) => span.end > now - HOUR && span.start < now + 8 * HOUR)
+      .map(({ start, end }) => ({ start, end }))
     return {
       ...base,
-      calendar: block ? { status: 'busy', until: block.end, next, manual: !!manual } : { status: 'free', next },
+      calendar: block
+        ? { status: 'busy', until: block.end, next, manual: !!manual, since: block.start, day }
+        : { status: 'free', next, day },
       slots: computeSlots(blocks, now, settings),
       busy,
       block,
@@ -494,6 +557,8 @@ export function createService(deps: Deps) {
     return user
   }
 
+  const userFor = (auth: Auth) => (auth.initData ? userForMiniApp(auth.initData) : userForDevice(auth.token))
+
   function userForMiniApp(initData: string): UserRow {
     const id = verifyInitData(initData, deps.botToken, deps.now())
     if (id === null) throw httpError(401, 'unauthorized')
@@ -510,10 +575,13 @@ export function createService(deps: Deps) {
     db.run('DELETE FROM replies WHERE created < ? AND id NOT IN (SELECT reply_id FROM bookings)', now - 2 * DAY)
     db.run('DELETE FROM followups WHERE created < ?', now - FOLLOWUP_TTL)
     db.run('DELETE FROM urgent WHERE created < ?', now - 2 * DAY)
+    // Two weeks cover the seven days shown, in any time zone.
+    db.run('DELETE FROM focus_days WHERE day < ?', localDate(now - 14 * DAY, 'UTC'))
     for (const [userId, entry] of busyCache) if (now - entry.at > 10 * MIN) busyCache.delete(userId)
   }
 
   function trackBusyBlock(user: UserRow, ctx: CalendarContext) {
+    countFocus(user, ctx.now)
     if (ctx.block) {
       if (user.block_end !== ctx.block.end || user.block_start === null)
         db.run(
@@ -554,8 +622,8 @@ export function createService(deps: Deps) {
           blockEnd,
         )?.n ?? 0
       // The block was a focus session when that session is what ended it, not a calendar meeting after it.
-      const focus = db.get<Pick<ManualRow, 'task_id'>>(
-        'SELECT task_id FROM manual_busy WHERE user_id = ? AND focus = 1 AND end_at = ?',
+      const focus = db.get<Pick<ManualRow, 'task_id' | 'start_at'>>(
+        'SELECT task_id, start_at FROM manual_busy WHERE user_id = ? AND focus = 1 AND end_at = ?',
         user.id,
         blockEnd,
       )
@@ -564,6 +632,7 @@ export function createService(deps: Deps) {
         focus?.task_id ?? null,
         user.id,
       )
+      const minutes = focus ? Math.round((blockEnd - focus.start_at) / MIN) : 0
       addNotice(user.id, {
         kind: 'meeting_over',
         bookings: bookings.map((b) => ({ contact: b.contact, start: b.start_at })),
@@ -572,6 +641,7 @@ export function createService(deps: Deps) {
         task: task ? { id: task.id, title: task.title } : null,
         replies,
         stars,
+        ...(focus ? { minutes } : {}),
       })
       // "Later" during the block meant "after it": those messages come back now, with their text.
       db.run("UPDATE messages SET status = 'pending' WHERE user_id = ? AND status = 'deferred'", user.id)
@@ -638,7 +708,26 @@ export function createService(deps: Deps) {
     return reply
   }
 
-  function toPreview(reply: ReplyRow, ctx: ReplyCtx): Preview {
+  const callSpan = (start: number, settings: Settings): Span => ({ start, end: start + settings.callMinutes * MIN })
+
+  // What the day strip outlines on the home screen: times from sent offers that a contact can still take.
+  // A time that has passed or is no longer free is left out, so an outline never promises what a tap would refuse.
+  function openOffers(user: UserRow, ctx: CalendarContext): Span[] {
+    const busy = ctx.busy
+    if (!busy) return []
+    const rows = db.all<Pick<ReplyRow, 'slots'>>(
+      `SELECT slots FROM replies WHERE user_id = ? AND state = 'sent' AND option = 'offer' AND connection_id != '${PRACTICE}'`,
+      user.id,
+    )
+    const starts = new Set(rows.flatMap((row) => parseSlots(row.slots)))
+    return [...starts]
+      .filter((t) => t < ctx.now + 8 * HOUR && slotValid(busy, t, ctx.now, ctx.settings))
+      .sort((a, b) => a - b)
+      .slice(0, OFFERS_MAX)
+      .map((t) => callSpan(t, ctx.settings))
+  }
+
+  function toPreview(reply: ReplyRow, ctx: CalendarContext): Preview {
     const slots = reply.option === 'offer' ? parseSlots(reply.slots) : []
     return {
       id: reply.id,
@@ -647,6 +736,7 @@ export function createService(deps: Deps) {
       contact: reply.contact,
       text: reply.text,
       slots: slots.map((t) => slotLabel(t, ctx.now, ctx.timeZone)),
+      offers: slots.map((t) => callSpan(t, ctx.settings)),
       created: reply.created,
       urgent: reply.urgent,
     }
@@ -712,10 +802,11 @@ export function createService(deps: Deps) {
   // the wearer is told, because the calendar then keeps showing them busy.
   async function endManualBlock(user: UserRow, now: number) {
     const row = db.get<ManualRow>('SELECT * FROM manual_busy WHERE user_id = ? AND end_at > ?', user.id, now)
-    if (!row) return
     // The row is ended, not deleted: the summary still has to tell a focus session from a meeting.
-    db.run('UPDATE manual_busy SET end_at = ? WHERE user_id = ?', now, user.id)
-    if (!row.event_id) return
+    if (row) db.run('UPDATE manual_busy SET end_at = ? WHERE user_id = ?', now, user.id)
+    // Also for a session that ran out unseen: a new block is about to replace its row.
+    countFocus(user, now)
+    if (!row?.event_id) return
     try {
       const token = googleTokenOf(user)
       if (!token) throw new Error('no calendar to update')
@@ -894,9 +985,19 @@ export function createService(deps: Deps) {
     }
     try {
       const ctx = await calendarContext(user, true)
-      if (!ctx.busy || !slotValid(ctx.busy, start, now, settings)) {
+      // Two contacts can tap the same time while the calendar is being read, and the calendar does not show
+      // an event that is still being created. Bookings inserted before this one count as busy, so the first
+      // tap wins and the later one gets fresh times. Rows only: one query, whatever the number of offers.
+      const earlier = db.all<Interval>(
+        'SELECT start_at AS start, end_at AS "end" FROM bookings WHERE user_id = ? AND end_at > ? AND rowid < (SELECT rowid FROM bookings WHERE id = ?)',
+        user.id,
+        now,
+        bookingId,
+      )
+      const busy = ctx.busy && [...ctx.busy, ...earlier]
+      if (!busy || !slotValid(busy, start, now, settings)) {
         db.run('DELETE FROM bookings WHERE id = ?', bookingId)
-        const fresh = ctx.slots
+        const fresh = busy ? computeSlots(merge(busy, settings.bufferMinutes * MIN), now, settings) : []
         db.run(
           'UPDATE replies SET slots = ?, state = ? WHERE id = ?',
           JSON.stringify(fresh),
@@ -956,6 +1057,7 @@ export function createService(deps: Deps) {
         pass.id,
       )
       if (claim.changes !== 1) return false
+      addToDay(user, now, { stars: pass.price })
       addNotice(user.id, {
         kind: 'urgent',
         passId: pass.id,
@@ -1078,6 +1180,8 @@ export function createService(deps: Deps) {
         notices,
         tasks: dueTasks(user.id, localDate(now, ctx.timeZone)),
         followUps: followUpsOf(user.id),
+        offers: openOffers(user, ctx),
+        week: weekOf(user, now),
       }
       return ready
     },
@@ -1242,7 +1346,7 @@ export function createService(deps: Deps) {
           addNotice(user.id, { kind: 'focus_calendar_failed' })
         }
       db.run(
-        'INSERT INTO manual_busy (user_id, start_at, end_at, focus, task_id, event_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at, focus = excluded.focus, task_id = excluded.task_id, event_id = excluded.event_id',
+        'INSERT INTO manual_busy (user_id, start_at, end_at, focus, task_id, event_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at, focus = excluded.focus, task_id = excluded.task_id, event_id = excluded.event_id, counted = 0',
         user.id,
         now,
         end,
@@ -1259,8 +1363,8 @@ export function createService(deps: Deps) {
       db.run('UPDATE users SET block_end = ? WHERE id = ? AND block_end > ?', now, user.id, now)
     },
 
-    addTask(initData: string, title: unknown, day: unknown, note: unknown): PlannedTask {
-      const user = userForMiniApp(initData)
+    addTask(auth: Auth, title: unknown, day: unknown, note: unknown): PlannedTask {
+      const user = userFor(auth)
       const clean = typeof title === 'string' ? title.replace(/\s+/g, ' ').trim() : ''
       const text = typeof note === 'string' ? note.trim() : null
       const validDay = day === null || isCalendarDay(day)
@@ -1280,8 +1384,8 @@ export function createService(deps: Deps) {
     },
 
     // Completing a task deletes it, from the Mini App or from the glasses. Nothing is kept about finished work.
-    completeTask(auth: { token: string | null; initData: string }, id: number) {
-      const user = auth.initData ? userForMiniApp(auth.initData) : userForDevice(auth.token)
+    completeTask(auth: Auth, id: number) {
+      const user = userFor(auth)
       db.run('DELETE FROM tasks WHERE id = ? AND user_id = ?', id, user.id)
     },
 
@@ -1324,6 +1428,8 @@ export function createService(deps: Deps) {
       const setup: SetupStep =
         user.onboarded || (paired && telegramState === 'connected') ? 'done' : paired ? 'telegram' : 'pair'
       if (setup === 'done' && !user.onboarded) db.run('UPDATE users SET onboarded = 1 WHERE id = ?', user.id)
+      // The Mini App can be opened while the glasses are off, and the week must still include a session that ended.
+      countFocus(user, ctx.now)
       return {
         setup,
         telegram: telegramState,
@@ -1335,15 +1441,9 @@ export function createService(deps: Deps) {
           now: ctx.now,
           calendar: ctx.calendar,
           focus: focusOf(user.id, ctx.now),
-          // Empty when the calendar cannot be read: an unknown day must not look like a free one.
-          timeline: ctx.busy ? timeline(merge(ctx.busy, settings.bufferMinutes * MIN), ctx.now, settings) : [],
+          week: weekOf(user, ctx.now),
           bookings: bookingsOf(user.id, ctx.now),
           followUps: followUpsOf(user.id),
-          waiting:
-            db.get<{ n: number }>(
-              "SELECT COUNT(*) AS n FROM messages WHERE user_id = ? AND status IN ('pending', 'deferred')",
-              user.id,
-            )?.n ?? 0,
         },
       }
     },
@@ -1364,7 +1464,9 @@ export function createService(deps: Deps) {
         log('urgent_refund_failed', { user: user.id })
         throw httpError(502, 'refund_failed')
       }
-      db.run("UPDATE urgent SET state = 'refunded' WHERE id = ?", pass.id)
+      // Taken off the day it was paid, so the week shows only Stars the wearer kept.
+      if (db.run("UPDATE urgent SET state = 'refunded' WHERE id = ? AND state = 'paid'", pass.id).changes === 1)
+        addToDay(user, pass.paid ?? deps.now(), { stars: -pass.price })
       db.run(
         "UPDATE notices SET payload = json_set(payload, '$.refunded', json('true')) WHERE user_id = ? AND json_extract(payload, '$.passId') = ?",
         user.id,
@@ -1373,8 +1475,12 @@ export function createService(deps: Deps) {
       log('urgent_refunded', { user: user.id, stars: pass.price })
     },
 
-    updateSettings(initData: string, patch: unknown): Settings {
-      const user = userForMiniApp(initData)
+    updateSettings(auth: Auth, patch: unknown): Settings {
+      const user = userFor(auth)
+      // The phone page of the glasses app may switch Easy read, and nothing else. Call hours, calendars and the
+      // Urgent price stay with the Mini App, which Telegram signs in: a device token is kept on the phone.
+      const keys = patch && typeof patch === 'object' ? Object.keys(patch) : []
+      if (!auth.initData && (keys.length !== 1 || keys[0] !== 'easyRead')) throw httpError(403, 'forbidden')
       const next = validateSettings(patch, settingsOf(user))
       if (!next) throw httpError(400, 'invalid_settings')
       saveSettings(user.id, next)
@@ -1456,6 +1562,7 @@ export function createService(deps: Deps) {
           'tasks',
           'followups',
           'urgent',
+          'focus_days',
         ])
           db.run(`DELETE FROM ${table} WHERE user_id = ?`, user.id)
         db.run('DELETE FROM users WHERE id = ?', user.id)

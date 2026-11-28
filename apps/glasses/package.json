@@ -7,7 +7,9 @@
     "build": "vite build",
     "pack:ehpk": "vite build && node manifest.mjs && evenhub pack app.local.json dist -o glancereply.ehpk",
     "store:create": "evenhub create glancereply.ehpk --icon icon.png --name GlanceReply --tagline \"Telegram replies that know your calendar\"",
-    "store:update": "evenhub update --icon icon.png --name GlanceReply --tagline \"Telegram replies that know your calendar\""
+    "store:update": "evenhub update --icon icon.png --name GlanceReply --tagline \"Telegram replies that know your calendar\"",
+    "gallery": "node gallery.mjs",
+    "showcase": "node showcase.mjs"
   },
   "dependencies": {
     "@evenrealities/even_hub_sdk": "0.0.16",

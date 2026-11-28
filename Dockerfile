@@ -9,6 +9,8 @@ COPY apps/miniapp/package.json apps/miniapp/
 RUN pnpm install --frozen-lockfile --filter "@glancereply/miniapp..."
 COPY packages/contract packages/contract
 COPY apps/miniapp apps/miniapp
+# The Mini App shares its UI kit and the line-breaking rules of the lens with the glasses app.
+COPY apps/glasses/src apps/glasses/src
 RUN pnpm --filter @glancereply/miniapp build
 
 FROM node:22-alpine

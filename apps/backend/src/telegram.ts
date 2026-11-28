@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+
 export type Button = { text: string; data: string } | { text: string; url: string }
 
 export type Invoice = { title: string; description: string; payload: string; stars: number }
@@ -9,6 +11,7 @@ export interface Telegram {
   edit(connection: string, chat: number, message: number, text: string, buttons: Button[]): Promise<boolean>
   answer(callbackId: string, text: string): Promise<void>
   appButton(chat: number, text: string, button: string, url: string): Promise<boolean>
+  welcome(chat: number, photo: string | null, caption: string, button: string, url: string): Promise<boolean>
   markup(connection: string, chat: number, message: number, buttons: Button[]): Promise<boolean>
   invoiceLink(connection: string, invoice: Invoice): Promise<string | null>
   checkout(queryId: string, ok: boolean, error?: string): Promise<void>
@@ -197,11 +200,26 @@ export function botApi(token: string, retryMs = 2000) {
   const call = async <T>(method: string, body: unknown, timeoutMs = 10_000): Promise<ApiResult<T>> => {
     const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      // A file upload goes as FormData, which sets its own multipart content type.
+      ...(body instanceof FormData
+        ? { body }
+        : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(timeoutMs),
     })
     return (await response.json()) as ApiResult<T>
+  }
+
+  // Telegram keeps an uploaded photo and returns its file_id, so the welcome picture is uploaded once per process.
+  let welcomeFile: string | null = null
+  async function sendPhoto(fields: Record<string, unknown>, path: string) {
+    if (welcomeFile) return (await call('sendPhoto', { ...fields, photo: welcomeFile })).ok
+    const form = new FormData()
+    for (const [key, value] of Object.entries(fields))
+      form.set(key, typeof value === 'string' ? value : JSON.stringify(value))
+    form.set('photo', new Blob([await readFile(path)], { type: 'image/jpeg' }), 'welcome.jpg')
+    const result = await call<{ photo?: { file_id: string }[] }>('sendPhoto', form, 30_000)
+    welcomeFile = (result.ok && result.result?.photo?.at(-1)?.file_id) || null
+    return result.ok
   }
 
   const api: Telegram = {
@@ -234,6 +252,23 @@ export function botApi(token: string, retryMs = 2000) {
         chat_id: chat,
         text,
         reply_markup: { inline_keyboard: [[{ text: button, web_app: { url } }]] },
+      }).catch(() => ({ ok: false }))
+      return result.ok
+    },
+    // A picture with an HTML caption and the Mini App button. Without the picture (no file, upload refused) the
+    // same words still go out as a text message.
+    async welcome(chat, photo, caption, button, url) {
+      const reply_markup = { inline_keyboard: [[{ text: button, web_app: { url } }]] }
+      if (
+        photo &&
+        (await sendPhoto({ chat_id: chat, caption, parse_mode: 'HTML', reply_markup }, photo).catch(() => false))
+      )
+        return true
+      const result = await call('sendMessage', {
+        chat_id: chat,
+        text: caption,
+        parse_mode: 'HTML',
+        reply_markup,
       }).catch(() => ({ ok: false }))
       return result.ok
     },
@@ -274,6 +309,15 @@ export function botApi(token: string, retryMs = 2000) {
 
   return {
     ...api,
+    // The texts on the bot's empty chat ("What can this bot do?") and in its profile. Telegram keeps them, so
+    // setting them at each start only keeps them in step with the code.
+    describe: async (description: string, about: string) =>
+      (
+        await Promise.all([
+          call('setMyDescription', { description }),
+          call('setMyShortDescription', { short_description: about }),
+        ])
+      ).every((r) => r.ok),
     setWebhook: (url: string, secret: string) =>
       call('setWebhook', { url, secret_token: secret, allowed_updates: ALLOWED_UPDATES }),
     async poll(onUpdate: (u: Update) => Promise<void>, signal: AbortSignal, onError: (e: unknown) => void) {

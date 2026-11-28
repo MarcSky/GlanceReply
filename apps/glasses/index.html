@@ -6,37 +6,48 @@
     <meta name="color-scheme" content="light dark" />
     <title>GlanceReply</title>
     <style>
-      body {
-        font: 16px/1.5 system-ui, sans-serif;
-        max-width: 34rem;
-        margin: 0 auto;
-        padding: 16px;
+      /* The Even Realities app passes no theme, so the page follows the phone: light, or dark with the green
+         of the lens. The shared styles (src/kit.css) take their colours from here. */
+      :root {
+        --bg: #ffffff;
+        --text: #111111;
+        --hint: #6b7075;
+        --accent: #0b7a37;
+        --accent-text: #ffffff;
+        --card: #f1f1f4;
+        --danger: #c0392b;
+        --line: color-mix(in srgb, var(--hint) 30%, transparent);
       }
-      textarea {
-        box-sizing: border-box;
-        width: 100%;
-        font: inherit;
-        padding: 8px;
-      }
-      button {
-        font: inherit;
-        padding: 8px 14px;
-        margin: 8px 8px 0 0;
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0e0f10;
+          --text: #f2f3f4;
+          --hint: #9aa0a6;
+          --accent: #57ff7a;
+          --accent-text: #04140a;
+          --card: #1a1c1e;
+          --danger: #ff7b6b;
+        }
       }
     </style>
   </head>
   <body>
     <h1>GlanceReply</h1>
-    <p>GlanceReply runs on your G2 glasses.</p>
-    <h2>Read on the glasses</h2>
-    <p>
-      <label for="reading">Paste any text, such as a meeting summary, and read it on the glasses page by page. The text
-        stays on this phone.</label>
-    </p>
-    <textarea id="reading" rows="10"></textarea>
-    <button id="read" type="button">Send to glasses</button>
-    <button id="clear" type="button">Delete text</button>
-    <p id="note" role="status"></p>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="app"><p class="hint">Connecting...</p></div>
+    <section>
+      <h2 id="reading-title">Read any text</h2>
+      <p class="hint">
+        Paste any text, such as a meeting summary, and read it on the glasses page by page. The text stays on this
+        phone.
+      </p>
+      <textarea id="reading" rows="8" aria-labelledby="reading-title"></textarea>
+      <div class="row even">
+        <button id="read" type="button">Send to glasses</button>
+        <button id="clear" type="button" class="secondary">Delete text</button>
+      </div>
+      <p id="note" class="hint" role="status"></p>
+    </section>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

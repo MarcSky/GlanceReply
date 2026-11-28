@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { CalendarState } from '@glancereply/contract'
-import { isCallRequest, LABEL_MAX, options, type ReplyCtx, replyText } from './replies.ts'
+import { isCallRequest, LABEL_MAX, options, type ReplyCtx, replyText, TEXT } from './replies.ts'
 
 const at = (h: number, m = 0, day = 25) => Date.UTC(2026, 10, day, h - 4, m)
 
@@ -62,4 +62,11 @@ test('call request detection', () => {
   assert.ok(isCallRequest('Zoom later?'))
   assert.ok(!isCallRequest('Did you see the document?'))
   assert.ok(!isCallRequest('Recalled the invoice'))
+})
+
+test('the bot texts fit the limits Telegram sets', () => {
+  // Telegram counts the caption after its HTML tags are parsed; counting with the tags is the stricter check.
+  assert.ok(TEXT.welcome.length <= 1024)
+  assert.ok(TEXT.botDescription.length <= 512)
+  assert.ok(TEXT.botAbout.length <= 120)
 })

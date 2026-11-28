@@ -1,0 +1,416 @@
+/* What the two phone pages share: the Mini App in Telegram and the page of the glasses app inside the Even
+   Realities app. Each page sets the colours (--bg, --text, --hint, --accent, --accent-text, --card, --danger,
+   --line) in its own index.html. */
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  padding: 16px 16px 104px;
+  font:
+    16px / 1.5 system-ui,
+    sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+h1 {
+  font-size: 22px;
+  margin: 0 0 16px;
+}
+/* No capitals-only headings: words in all capitals are harder to read with dyslexia. */
+h2 {
+  font-size: 17px;
+  margin: 0 0 8px;
+}
+h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 14px 0 4px;
+  color: var(--hint);
+}
+section {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  margin-bottom: 14px;
+}
+label,
+.field {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+}
+input,
+select,
+textarea {
+  font: inherit;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--hint);
+  background: var(--bg);
+  color: var(--text);
+  min-width: 0;
+}
+input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+}
+button {
+  font: inherit;
+  width: 100%;
+  padding: 12px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+button.danger {
+  background: transparent;
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+button.secondary {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+/* A one-symbol button (✓, 🗑, +, →): square, with a full-size touch target. Its name is in aria-label. */
+button.icon {
+  min-width: 44px;
+  padding: 10px 12px;
+  font-size: 18px;
+  line-height: 1;
+}
+.hint {
+  color: var(--hint);
+  font-size: 14px;
+  margin: 4px 0;
+}
+.row {
+  display: flex;
+  gap: 8px;
+}
+.row input {
+  flex: 1;
+}
+.row button {
+  width: auto;
+  margin: 0;
+}
+.row span,
+.row details {
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+  overflow-wrap: anywhere;
+}
+.task {
+  margin: 8px 0;
+}
+.task button {
+  align-self: flex-start;
+}
+.note {
+  white-space: pre-wrap;
+}
+textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  resize: vertical;
+}
+summary {
+  padding: 8px 0;
+  cursor: pointer;
+}
+.pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.chip {
+  position: relative;
+  display: block;
+  margin: 0;
+}
+/* The real input covers the pill and is transparent, so taps, the keyboard and screen readers reach it. */
+.chip input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+}
+.chip span {
+  display: block;
+  padding: 9px 12px;
+  border: 1px solid var(--hint);
+  border-radius: 999px;
+  text-align: center;
+  white-space: nowrap;
+}
+.week .chip span {
+  padding: 9px 0;
+}
+/* In a segmented control (.seg, below) the pills share one track and have no border of their own. */
+.seg .chip span {
+  border: 0;
+  border-radius: 10px;
+  color: var(--hint);
+}
+.chip input:checked + span {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.chip input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+ol {
+  margin: 8px 0 12px;
+  padding-left: 22px;
+  line-height: 1.7;
+}
+/* Easy read: two cards that each show the glasses screen, green text on black. Tapping a card picks it. */
+.looks {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.look {
+  position: relative;
+  display: block;
+  margin: 0;
+  padding: 10px;
+  border: 2px solid var(--line);
+  border-radius: 16px;
+  cursor: pointer;
+}
+.look:has(input:checked) {
+  border-color: var(--accent);
+}
+.look:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.look input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.look-name {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 4px 8px;
+  font-weight: 600;
+}
+.look:has(input:checked) .look-name::after {
+  content: "✓";
+  color: var(--accent);
+}
+.screen {
+  display: block;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #000;
+  color: #57ff7a;
+  font:
+    13px / 1.5 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  white-space: pre;
+  overflow: hidden;
+}
+.seg {
+  display: inline-flex;
+  gap: 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+.seg .chip input:checked + span {
+  background: var(--bg);
+  color: var(--text);
+}
+.pill {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: 14px;
+}
+/* Focus: a hero number, a week of bars and two tiles. One hue, the Telegram button colour, so it fits any theme. */
+.hero {
+  margin: 4px 0 0;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.chart {
+  margin: 16px 0 4px;
+  padding: 14px 12px 10px;
+  border-radius: 14px;
+  background: var(--bg);
+}
+.chart-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--hint);
+  font-size: 14px;
+}
+.chart-head strong {
+  color: var(--text);
+}
+.bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  height: 140px;
+  margin-top: 8px;
+}
+.bar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  min-width: 0;
+  padding-top: 22px;
+  outline: none;
+}
+.bar .track {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+}
+.bar .fill {
+  width: 100%;
+  max-width: 30px;
+  height: var(--h);
+  border-radius: 6px 6px 3px 3px;
+  background: color-mix(in srgb, var(--accent) 38%, var(--bg));
+  transform-origin: bottom;
+}
+.bar.today .fill {
+  background: var(--accent);
+}
+.bar.zero .fill {
+  background: var(--line);
+}
+.bar .day {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--hint);
+  white-space: nowrap;
+}
+.bar.today .day {
+  color: var(--text);
+  font-weight: 600;
+}
+/* The value shows for today, and for any day that is tapped or focused. */
+.bar .tip {
+  position: absolute;
+  bottom: calc(var(--h) + 4px);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+.bar.today .tip,
+.bar:focus .tip,
+.bar:hover .tip {
+  opacity: 1;
+  transform: none;
+}
+.bar:focus-visible .fill {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+.tile {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg);
+}
+.tile p {
+  margin: 0;
+}
+.tile .tile-value {
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.animate .bar .fill {
+  animation: grow 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--i) * 60ms);
+}
+.animate .tile,
+.animate .chart {
+  animation: rise 0.5s ease-out both;
+}
+.animate .tile:nth-child(2) {
+  animation-delay: 80ms;
+}
+@keyframes grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+/* Floats above the tab bar, so a message never pushes the page down. */
+#toast {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  z-index: 2;
+  pointer-events: none;
+}
+#toast:not(:empty) {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
+}

@@ -19,51 +19,11 @@
         --danger: var(--tg-theme-destructive-text-color, #d14e4e);
         --line: color-mix(in srgb, var(--hint) 30%, transparent);
       }
-      * { box-sizing: border-box; }
-      body { margin: 0; padding: 16px 16px 104px; font: 16px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--text); }
-      h1 { font-size: 22px; margin: 0 0 16px; }
-      /* No capitals-only headings: words in all capitals are harder to read with dyslexia. */
-      h2 { font-size: 17px; margin: 0 0 8px; }
-      h3 { font-size: 14px; font-weight: 600; margin: 14px 0 4px; color: var(--hint); }
-      section { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 14px; }
-      label, .field { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 8px 0; }
-      input, select, textarea { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--hint); background: var(--bg); color: var(--text); min-width: 0; }
-      input[type=checkbox] { width: 20px; height: 20px; }
-      button { font: inherit; width: 100%; padding: 12px; margin-top: 8px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-text); }
-      button.danger { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
-      button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
-      .hint { color: var(--hint); font-size: 14px; margin: 4px 0; }
-      .row { display: flex; gap: 8px; }
-      .row input { flex: 1; }
-      .row button { width: auto; margin: 0; }
-      .row span, .row details { flex: 1; min-width: 0; align-self: center; overflow-wrap: anywhere; }
-      .task { margin: 8px 0; }
-      .task button { align-self: flex-start; }
-      .note { white-space: pre-wrap; }
-      textarea { display: block; width: 100%; margin-top: 8px; resize: vertical; }
-      summary { padding: 8px 0; cursor: pointer; }
-      .pair { display: flex; align-items: center; gap: 6px; }
-      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-      .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
-      .chip { position: relative; display: block; margin: 0; }
-      /* The real input covers the pill and is transparent, so taps, the keyboard and screen readers reach it. */
-      .chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
-      .chip span { display: block; padding: 9px 12px; border: 1px solid var(--hint); border-radius: 999px; text-align: center; white-space: nowrap; }
-      .week .chip span { padding: 9px 0; }
-      /* In a segmented control (.seg, below) the pills share one track and have no border of their own. */
-      .seg .chip span { border: 0; border-radius: 10px; color: var(--hint); }
-      .chip input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
-      .chip input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
-      .seg { display: inline-flex; gap: 0; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
-      .seg .chip input:checked + span { background: var(--bg); color: var(--text); }
-      .pill { display: inline-block; margin: 0 0 8px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); font-size: 14px; }
       #tabs { position: fixed; left: 0; right: 0; bottom: 0; display: flex; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--card); }
       #tabs:empty { display: none; }
       #tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0; padding: 6px 0; background: transparent; color: var(--hint); font-size: 12px; }
       #tabs button[aria-current] { color: var(--accent); font-weight: 600; }
       #tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-      #toast { position: sticky; top: 0; min-height: 0; }
-      #toast:not(:empty) { padding: 10px; border-radius: 10px; margin-bottom: 12px; background: var(--accent); color: var(--accent-text); }
     </style>
   </head>
   <body>

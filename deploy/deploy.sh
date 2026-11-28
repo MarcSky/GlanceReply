@@ -11,9 +11,9 @@ cd "$(dirname "$0")/.."
 # rsync never deletes excluded paths on the server, so the server's own .env
 # survives --delete and local secrets and databases are never uploaded.
 rsync -az --delete \
-  --exclude .git --exclude node_modules --exclude dist \
+  --exclude .git --exclude node_modules --exclude dist --exclude gallery-dist \
   --exclude .env --exclude '.env.*' --exclude /data --exclude '*.db' --exclude '*.db-*' \
-  --exclude '*.ehpk' --exclude .scratch --exclude .idea --exclude .vscode --exclude .claude --exclude .DS_Store \
+  --exclude '*.ehpk' --exclude .scratch --exclude speach --exclude .idea --exclude .vscode --exclude .claude --exclude .DS_Store \
   ./ "$HOST:$DIR/"
 
 ssh "$HOST" bash -s -- "$DIR" <<'EOF'

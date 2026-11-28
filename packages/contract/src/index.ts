@@ -22,9 +22,14 @@ export type UrgentPrice = 0 | 5 | 10 | 25
 
 export type SettingsPatch = Partial<Settings>
 
+// A busy interval, start and end only: no title or description ever reaches the glasses.
+export type Span = { start: number; end: number }
+
+// `since` is when the current busy block began. `day` holds the merged busy spans from an hour ago to eight
+// hours ahead, for the day strip on the lens. Both are optional so that the glasses work with an older backend.
 export type CalendarState =
-  | { status: 'busy'; until: number; next: number | null; manual: boolean }
-  | { status: 'free'; next: number | null }
+  | { status: 'busy'; until: number; next: number | null; manual: boolean; since?: number; day?: Span[] }
+  | { status: 'free'; next: number | null; day?: Span[] }
   | { status: 'not_connected' }
   | { status: 'unavailable' }
 
@@ -44,7 +49,7 @@ export type Task = { id: number; title: string }
 export type PlannedTask = Task & { day: string | null; note: string }
 
 // `note` is the note of the task in focus, or null when there is nothing to read.
-export type Focus = { until: number; task: string | null; note: string | null }
+export type Focus = { until: number; task: string | null; note: string | null; start?: number }
 
 // A contact the wearer promised to answer later.
 export type FollowUp = { id: number; contact: string }
@@ -85,6 +90,8 @@ export type Notice =
       // Replies sent from the glasses during the block, and Stars received for urgent passes.
       replies: number
       stars: number
+      // Minutes of the focus session; absent for a meeting and in summaries saved before it was added.
+      minutes?: number
     }
   | { id: string; kind: 'urgent'; passId: string; contact: string; stars: number; refunded: boolean }
   | { id: string; kind: 'focus_calendar_failed' }
@@ -104,6 +111,11 @@ export type ReadyState = {
   // Only the tasks that are due: planned for today or earlier, or for any day.
   tasks: Task[]
   followUps: FollowUp[]
+  // Times offered in sent replies that no contact has taken yet and that are still free, for the day strip.
+  // Optional so that the glasses work with an older backend.
+  offers?: Span[]
+  // The last seven days of focus, for the phone page of the glasses app. Optional for the same reason.
+  week?: FocusDay[]
 }
 
 export type State = { status: 'pairing'; expires: number } | ReadyState
@@ -121,6 +133,8 @@ export type Preview = {
   contact: string
   text: string
   slots: string[]
+  // The same slots as intervals of the call length, for the day strip. Optional: an older backend sends none.
+  offers?: Span[]
   created: number
   // Stars asked by the Urgent button this reply will carry, or null for no button.
   urgent: number | null
@@ -145,17 +159,17 @@ export type SendResult =
 
 export type CalendarEntry = { id: string; name: string; selected: boolean }
 
-// The rest of today for the Mini App: anonymous busy blocks and the free windows inside working hours.
-export type TimelineEntry = { start: number; end: number; kind: 'busy' | 'free' }
+// One day of focus in the wearer's time zone: counts only, never who wrote or what.
+export type FocusDay = { day: string; minutes: number; sessions: number; held: number; stars: number }
 
 export type Today = {
   now: number
   calendar: CalendarState
   focus: Focus | null
-  timeline: TimelineEntry[]
+  // The last seven days, oldest first, today last; days without focus are zeros.
+  week: FocusDay[]
   bookings: Booking[]
   followUps: FollowUp[]
-  waiting: number
 }
 
 export type SetupStep = 'pair' | 'telegram' | 'done'
@@ -175,6 +189,7 @@ export type GoogleConnect = { url: string }
 export type ErrorCode =
   | 'bad_request'
   | 'unauthorized'
+  | 'forbidden'
   | 'pairing_expired'
   | 'bad_code'
   | 'locked'

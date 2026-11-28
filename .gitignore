@@ -102,7 +102,11 @@ Temporary Items
 docs
 node_modules/
 dist/
+gallery-dist/
 
 # Local planning notes and the packed manifest with the real backend address
 tz-2.txt
 app.local.json
+
+# Hackathon pitch materials, kept local
+speach/

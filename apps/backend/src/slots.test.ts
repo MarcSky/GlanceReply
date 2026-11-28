@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blockAt, computeSlots, lateSlot, merge, nextBusy, type SlotSettings, subtract, timeline } from './slots.ts'
+import { blockAt, computeSlots, lateSlot, merge, nextBusy, type SlotSettings, subtract } from './slots.ts'
 import { gmtLabel, hhmm, startOfDay, toUtc } from './time.ts'
 
 const S: SlotSettings = {
@@ -110,28 +110,4 @@ test('working days and the daily break limit the offered slots', () => {
     at(17, 10),
     at(9, 0, 26),
   ])
-})
-
-test('timeline lists the rest of today as busy blocks and the free windows inside working hours', () => {
-  const blocks = [iv(at(14, 30), at(15, 30)), iv(at(17), at(18))]
-  const busy = [
-    { start: at(15), end: at(15, 30), kind: 'busy' },
-    { start: at(17), end: at(18), kind: 'busy' },
-  ]
-  assert.deepEqual(timeline(blocks, at(15), S), [
-    busy[0],
-    { start: at(15, 30), end: at(17), kind: 'free' },
-    busy[1],
-    { start: at(18), end: at(19), kind: 'free' },
-  ])
-  assert.deepEqual(timeline(blocks, at(15), { ...S, breakStart: '16:00', breakEnd: '16:30' }), [
-    busy[0],
-    { start: at(15, 30), end: at(16), kind: 'free' },
-    { start: at(16, 30), end: at(17), kind: 'free' },
-    busy[1],
-    { start: at(18), end: at(19), kind: 'free' },
-  ])
-  assert.deepEqual(timeline(blocks, at(15), { ...S, workDays: [4] }), busy)
-  assert.deepEqual(timeline([], at(7), S), [{ start: at(9), end: at(19), kind: 'free' }])
-  assert.deepEqual(timeline([], at(20), S), [])
 })

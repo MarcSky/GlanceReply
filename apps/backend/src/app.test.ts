@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { type TestContext, test } from 'node:test'
-import type { Me, Preview, ReadyState, SendResult } from '@glancereply/contract'
+import type { CalendarState, Me, Preview, ReadyState, SendResult } from '@glancereply/contract'
 import { signInitData } from './crypto.ts'
 import { openDb } from './db.ts'
 import type { Calendar } from './google.ts'
@@ -23,6 +23,11 @@ const BOB = 300
 const MIN = 60_000
 const DAY = 86_400_000
 const at = (h: number, m = 0, day = 25) => Date.UTC(2026, 10, day, h - 4, m)
+// Most tests check the calendar state itself; the day strip fields have their own test.
+const plain = (calendar: CalendarState) => {
+  const { day: _day, since: _since, ...rest } = calendar as CalendarState & { day?: unknown; since?: unknown }
+  return rest
+}
 
 type Body = {
   code: string
@@ -76,6 +81,10 @@ async function setup(t: TestContext, miniappDir: string | null = null) {
       tgf.apps.push({ chat, button, url })
       return true
     },
+    async welcome(chat, _photo, _caption, button, url) {
+      tgf.apps.push({ chat, button, url })
+      return true
+    },
     async markup(_c, _chat, message, buttons) {
       tgf.markups.push({ message, buttons })
       return true
@@ -97,6 +106,8 @@ async function setup(t: TestContext, miniappDir: string | null = null) {
   const calf = {
     busy: [] as Interval[],
     fail: false,
+    // Milliseconds a free/busy read takes, to let two requests overlap as they do against Google.
+    delay: 0,
     events: new Map<string, Interval>(),
     titles: [] as string[],
     revoked: [] as string[],
@@ -110,7 +121,10 @@ async function setup(t: TestContext, miniappDir: string | null = null) {
     calendars: async () => [{ id: 'me@test', name: 'Me', primary: true, timeZone: TZ }],
     busy: async () => {
       if (calf.fail) throw new Error('calendar down')
-      return [...calf.busy, ...calf.events.values()]
+      // Read at the start of the request; an event created while it is in flight is not in the answer.
+      const answer = [...calf.busy, ...calf.events.values()]
+      if (calf.delay) await new Promise((resolve) => setTimeout(resolve, calf.delay))
+      return answer
     },
     create: async (_r, title, start, end) => {
       calf.titles.push(title)
@@ -290,7 +304,7 @@ test('pairing shows a code until confirmed, then a meeting screen without calend
   assert.equal((await h.req('GET', '/state')).status, 401)
   assert.equal((await h.req('POST', '/pair/confirm', { tma: h.tma(), body: { code: p.json.code } })).status, 200)
   const s = await h.ready(p.json.token)
-  assert.deepEqual(s.calendar, { status: 'not_connected' })
+  assert.deepEqual(plain(s.calendar), { status: 'not_connected' })
   assert.equal(s.telegram, 'not_connected')
   assert.deepEqual(
     s.inbox.map((m) => [m.contact, m.practice]),
@@ -417,15 +431,46 @@ test('a reply without a time is delivered exactly once, unknown outcomes are not
   assert.equal(h.tgf.sent.at(-1)?.text, 'Will reply later.')
 })
 
+test('the state carries busy spans for the day strip and the start of the busy block, never titles', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  h.calf.busy.push(
+    { start: at(16), end: at(17) },
+    { start: at(16, 30), end: at(17, 30) },
+    { start: at(23, 30), end: at(23, 45) },
+  )
+  const s = await h.ready(token)
+  // Overlapping events are merged, and anything past eight hours ahead is left out.
+  assert.deepEqual(s.calendar, {
+    status: 'busy',
+    until: at(15, 30),
+    next: at(16),
+    manual: false,
+    since: at(14, 30),
+    day: [
+      { start: at(14, 30), end: at(15, 30) },
+      { start: at(16), end: at(17, 30) },
+    ],
+  })
+  assert.doesNotMatch(JSON.stringify(s), /title|summary/i)
+  h.calf.fail = true
+  assert.deepEqual((await h.ready(token)).calendar, { status: 'unavailable' })
+})
+
 test('calendar states: busy with minutes, free, unavailable', async (t) => {
   const h = await setup(t)
   const token = await h.full()
-  assert.deepEqual((await h.ready(token)).calendar, { status: 'busy', until: at(15, 30), next: null, manual: false })
+  assert.deepEqual(plain((await h.ready(token)).calendar), {
+    status: 'busy',
+    until: at(15, 30),
+    next: null,
+    manual: false,
+  })
   h.calf.busy.push({ start: at(16), end: at(17) })
   h.clock.now = at(15, 31)
-  assert.deepEqual((await h.ready(token)).calendar, { status: 'free', next: at(16) })
+  assert.deepEqual(plain((await h.ready(token)).calendar), { status: 'free', next: at(16) })
   h.calf.fail = true
-  assert.deepEqual((await h.ready(token)).calendar, { status: 'unavailable' })
+  assert.deepEqual(plain((await h.ready(token)).calendar), { status: 'unavailable' })
   await h.incoming(1, 'Can we call?')
   const s = await h.ready(token)
   assert.deepEqual(
@@ -513,6 +558,56 @@ test('a contact tap books exactly one event, removes the buttons and tells the w
   )
   assert.equal((await h.req('DELETE', `/notices/${s.notices[0]?.id}`, { token })).status, 200)
   assert.deepEqual((await h.ready(token)).notices, [])
+})
+
+test('sent offers reach the glasses as open intervals until a contact takes one', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  await h.incoming(1, 'Call today?')
+  const m = (await h.ready(token)).inbox[0]
+  const p = await h.preview(token, { messageId: m?.id, option: 'offer' })
+  const span = (h1: number, m1: number, h2: number, m2: number) => ({ start: at(h1, m1), end: at(h2, m2) })
+  // The preview carries the slots as intervals of the call length, so the glasses never parse a label.
+  assert.deepEqual(p.offers?.slice(0, 2), [span(15, 40, 16, 10), span(16, 20, 16, 50)])
+  assert.equal(p.offers?.length, 3)
+  // Nothing is open before the Send tap.
+  assert.deepEqual((await h.ready(token)).offers, [])
+
+  await h.send(token, p.id)
+  // Tomorrow's slot is outside the hours the strip shows.
+  assert.deepEqual((await h.ready(token)).offers, [span(15, 40, 16, 10), span(16, 20, 16, 50)])
+
+  await h.press(p.id, 0, h.tgf.sent[0]?.id as number)
+  const s = await h.ready(token)
+  assert.deepEqual(s.offers, [])
+  assert.deepEqual(
+    s.bookings.map((b) => b.start),
+    [at(15, 40)],
+  )
+})
+
+test('two contacts who tap the same time at once book it only once', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  await h.incoming(1, 'Call?')
+  await h.incoming(2, 'Call?', BOB, 'Bob')
+  const [a, b] = (await h.ready(token)).inbox
+  const pa = await h.preview(token, { messageId: a?.id, option: 'offer' })
+  await h.send(token, pa.id)
+  const ma = h.tgf.sent.at(-1)?.id as number
+  const pb = await h.preview(token, { messageId: b?.id, option: 'offer' })
+  await h.send(token, pb.id)
+  const mb = h.tgf.sent.at(-1)?.id as number
+  // An offer does not hold its times: both contacts are offered the same ones until one of them books.
+  assert.deepEqual(pa.slots, pb.slots)
+  h.calf.delay = 50
+  await Promise.all([h.press(pa.id, 0, ma), h.press(pb.id, 0, mb, BOB)])
+  assert.deepEqual([...h.calf.events.values()], [{ start: at(15, 40), end: at(16, 10) }])
+  const taken = h.tgf.edits.find((e) => e.text === 'That time just got taken. Free at:')
+  assert.deepEqual(
+    taken?.buttons.map((b) => b.text),
+    ['16:20', '17:00', 'Tomorrow 09:00'],
+  )
 })
 
 test('a taken slot re-offers fresh times; an offer whose times passed expires', async (t) => {
@@ -622,7 +717,12 @@ test('without a calendar, manual busy offers times, books locally, runs late and
     assert.equal((await h.req('POST', '/busy', { token, body: { minutes } })).status, 400)
   assert.equal((await h.req('POST', '/busy', { body: { minutes: 30 } })).status, 401)
   assert.equal((await h.req('POST', '/busy', { token, body: { minutes: 30 } })).status, 200)
-  assert.deepEqual((await h.ready(token)).calendar, { status: 'busy', until: at(15, 30), next: null, manual: true })
+  assert.deepEqual(plain((await h.ready(token)).calendar), {
+    status: 'busy',
+    until: at(15, 30),
+    next: null,
+    manual: true,
+  })
 
   await h.incoming(1, 'News?')
   await h.incoming(2, 'Call?', BOB, 'Bob')
@@ -639,7 +739,7 @@ test('without a calendar, manual busy offers times, books locally, runs late and
   assert.equal(h.calf.events.size, 0)
 
   let state = await h.ready(token)
-  assert.deepEqual(state.calendar, { status: 'busy', until: at(15, 30), next: at(15, 40), manual: true })
+  assert.deepEqual(plain(state.calendar), { status: 'busy', until: at(15, 30), next: at(15, 40), manual: true })
   assert.deepEqual(
     state.notices.map(({ id: _, ...n }) => n),
     [{ kind: 'booked', contact: 'Bob', start: at(15, 40), local: true }],
@@ -657,7 +757,7 @@ test('without a calendar, manual busy offers times, books locally, runs late and
   h.clock.now = at(15, 20)
   assert.equal((await h.req('DELETE', '/busy', { token })).status, 200)
   state = await h.ready(token)
-  assert.deepEqual(state.calendar, { status: 'not_connected' })
+  assert.deepEqual(plain(state.calendar), { status: 'not_connected' })
   assert.deepEqual(
     state.inbox[0]?.options.map((o) => o.id),
     ['busy', 'later_reply'],
@@ -687,15 +787,24 @@ test('focus is a manual busy block that reports its end and closes with a focus 
     assert.equal((await h.req('POST', '/busy', { token, body })).status, 400)
   assert.equal((await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true } })).status, 200)
   let state = await h.ready(token)
-  assert.deepEqual(state.focus, { until: at(15, 25), task: null, note: null })
-  assert.deepEqual(state.calendar, { status: 'busy', until: at(15, 25), next: null, manual: true })
+  assert.deepEqual(state.focus, { until: at(15, 25), task: null, note: null, start: at(15) })
+  assert.deepEqual(plain(state.calendar), { status: 'busy', until: at(15, 25), next: null, manual: true })
   // The backend keeps delivering messages; holding them back is the glasses' job.
   await h.incoming(1, 'News?')
   assert.equal((await h.ready(token)).inbox.length, 1)
 
   const summaries = async () =>
     (await h.ready(token)).notices.filter((n) => n.kind === 'meeting_over').map(({ id: _, ...n }) => n)
-  const over = { kind: 'meeting_over', bookings: [], promised: [], focus: true, task: null, replies: 0, stars: 0 }
+  const over = {
+    kind: 'meeting_over',
+    bookings: [],
+    promised: [],
+    focus: true,
+    task: null,
+    replies: 0,
+    stars: 0,
+    minutes: 25,
+  }
   h.clock.now = at(15, 26)
   assert.equal((await h.ready(token)).focus, null)
   assert.deepEqual(await summaries(), [over])
@@ -705,7 +814,8 @@ test('focus is a manual busy block that reports its end and closes with a focus 
   h.clock.now = at(15, 40)
   await h.req('DELETE', '/busy', { token })
   assert.equal((await h.ready(token)).focus, null)
-  assert.deepEqual(await summaries(), [over, over])
+  // Ended early: the summary counts the minutes actually focused.
+  assert.deepEqual(await summaries(), [over, { ...over, minutes: 14 }])
 
   await h.req('POST', '/busy', { token, body: { minutes: 30 } })
   state = await h.ready(token)
@@ -814,7 +924,8 @@ test('tasks are added in the Mini App, picked for focus and completed from eithe
   type Added = { id: number; title: string; error?: string }
   const add = (title: unknown) => h.req<Added>('POST', '/tasks', { tma: h.tma(), body: { title } })
   for (const bad of ['', '   ', 'x'.repeat(61), 5]) assert.equal((await add(bad)).status, 400)
-  assert.equal((await h.req('POST', '/tasks', { token, body: { title: 'From the glasses' } })).status, 401)
+  // The phone page of the glasses app adds tasks too (see its own test); only a request with no credentials is refused.
+  assert.equal((await h.req('POST', '/tasks', { body: { title: 'From nobody' } })).status, 401)
   const report = (await add('  Write   report ')).json
   assert.equal(report.title, 'Write report')
   const slides = (await add('Slides')).json
@@ -827,11 +938,22 @@ test('tasks are added in the Mini App, picked for focus and completed from eithe
   assert.equal((await focus({ taskId: 'x' })).status, 400)
   assert.equal((await h.req('POST', '/busy', { token, body: { minutes: 30, taskId: report.id } })).status, 400)
   assert.equal((await focus({ taskId: report.id })).status, 200)
-  assert.deepEqual((await h.ready(token)).focus, { until: at(15, 25), task: 'Write report', note: null })
+  assert.deepEqual((await h.ready(token)).focus, { until: at(15, 25), task: 'Write report', note: null, start: at(15) })
   h.clock.now = at(15, 26)
   assert.deepEqual(
     (await h.ready(token)).notices.map(({ id: _, ...n }) => n),
-    [{ kind: 'meeting_over', bookings: [], promised: [], focus: true, task: brief(report), replies: 0, stars: 0 }],
+    [
+      {
+        kind: 'meeting_over',
+        bookings: [],
+        promised: [],
+        focus: true,
+        task: brief(report),
+        replies: 0,
+        stars: 0,
+        minutes: 25,
+      },
+    ],
   )
 
   assert.equal((await h.req('DELETE', `/tasks/${report.id}`)).status, 401)
@@ -860,7 +982,7 @@ test('focus can be put into the calendar, is cut short when ended early, and a f
   await h.req('DELETE', '/busy', { token })
   assert.deepEqual([...h.calf.events.values()], [{ start: at(15, 31), end: at(15, 45) }])
   let s = await h.ready(token)
-  assert.deepEqual(s.calendar, { status: 'free', next: null })
+  assert.deepEqual(plain(s.calendar), { status: 'free', next: null })
   assert.ok(!s.notices.some((n) => n.kind === 'focus_calendar_failed'))
 
   await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true } })
@@ -872,26 +994,75 @@ test('focus can be put into the calendar, is cut short when ended early, and a f
   assert.ok(s.notices.some((n) => n.kind === 'focus_calendar_failed'))
   // The calendar still holds the whole block, so the wearer stays busy, and the notice says why.
   assert.equal(s.focus, null)
-  assert.deepEqual(s.calendar, { status: 'busy', until: at(16, 10), next: null, manual: false })
+  assert.deepEqual(plain(s.calendar), { status: 'busy', until: at(16, 10), next: null, manual: false })
 })
 
-test('the Mini App gets the rest of today: busy blocks, free windows and what is waiting', async (t) => {
+test('the Mini App gets a week of focus: minutes, sessions and the messages it held back', async (t) => {
   const h = await setup(t)
-  await h.full()
+  const token = await h.full()
+  const week = async () => (await h.req<Me>('GET', '/me', { tma: h.tma() })).json.today.week
+  const empty = await week()
+  assert.equal(empty.length, 7)
+  assert.ok(empty.every((d) => d.minutes === 0 && d.sessions === 0))
+  assert.equal(empty.at(-1)?.day, '2026-11-25')
+
+  h.clock.now = at(15, 31)
+  await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true } })
+  await h.ready(token)
   await h.incoming(1, 'News?')
-  const today = async () => (await h.req<Me>('GET', '/me', { tma: h.tma() })).json.today
-  let day = await today()
-  assert.deepEqual(day.calendar, { status: 'busy', until: at(15, 30), next: null, manual: false })
-  assert.deepEqual(day.timeline, [
-    { start: at(15), end: at(15, 30), kind: 'busy' },
-    { start: at(15, 30), end: at(19), kind: 'free' },
-  ])
-  assert.equal(day.waiting, 1)
-  // A calendar that cannot be read gives no timeline, so an unknown day does not look free.
-  h.calf.fail = true
-  day = await today()
-  assert.deepEqual(day.calendar, { status: 'unavailable' })
-  assert.deepEqual(day.timeline, [])
+  h.clock.now = at(15, 41)
+  await h.req('DELETE', '/busy', { token })
+  await h.ready(token)
+  // Counted once, however often the state is read after the session.
+  await h.ready(token)
+  assert.deepEqual((await week()).at(-1), { day: '2026-11-25', minutes: 10, sessions: 1, held: 1, stars: 0 })
+  assert.ok(!h.logs.join('\n').includes('News?'))
+})
+
+test('the phone page of the glasses app adds a task, switches Easy read and reads the week, and no more', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  const added = await h.req<{ id: number }>('POST', '/tasks', { token, body: { title: 'Deck' } })
+  assert.equal(added.status, 200)
+  assert.deepEqual((await h.ready(token)).tasks, [{ id: added.json.id, title: 'Deck' }])
+
+  assert.equal((await h.req('PATCH', '/settings', { token, body: { easyRead: true } })).status, 200)
+  const s = await h.ready(token)
+  assert.equal(s.easyRead, true)
+  assert.equal(s.week?.length, 7)
+  assert.equal(s.week?.at(-1)?.day, '2026-11-25')
+
+  // A device token changes nothing else in the settings, alone or next to Easy read.
+  for (const body of [{ callMinutes: 60 }, { easyRead: false, urgentPrice: 25 }, {}, null]) {
+    const refused = await h.req<{ error: string }>('PATCH', '/settings', { token, body })
+    assert.deepEqual([refused.status, refused.json.error], [403, 'forbidden'])
+  }
+  const me = (await h.req<Me>('GET', '/me', { tma: h.tma() })).json
+  assert.deepEqual([me.settings.easyRead, me.settings.callMinutes, me.settings.urgentPrice], [true, 30, 0])
+  assert.equal((await h.req('PATCH', '/settings', { body: { easyRead: false } })).status, 401)
+  assert.equal((await h.req('POST', '/tasks', { body: { title: 'No' } })).status, 401)
+})
+
+test('focus that ends inside a calendar meeting, or that a new block replaces, still counts in the week', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  const today = async () => (await h.req<Me>('GET', '/me', { tma: h.tma() })).json.today.week.at(-1)
+  // The calendar meeting runs till 15:30, so the block does not end with the session.
+  await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true } })
+  h.clock.now = at(15, 26)
+  // Read from the Mini App alone: the glasses need not be on for the session to count.
+  assert.deepEqual(await today(), { day: '2026-11-25', minutes: 25, sessions: 1, held: 0, stars: 0 })
+
+  h.clock.now = at(15, 40)
+  await h.req('POST', '/busy', { token, body: { minutes: 50, focus: true } })
+  h.clock.now = at(15, 50)
+  await h.req('POST', '/busy', { token, body: { minutes: 30 } })
+  assert.deepEqual(await today(), { day: '2026-11-25', minutes: 35, sessions: 2, held: 0, stars: 0 })
+
+  // A start that is ended within the same minute is not a session.
+  await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true } })
+  await h.req('DELETE', '/busy', { token })
+  assert.equal((await today())?.sessions, 2)
 })
 
 test('a task is planned for a day, is due from that day on, and brings its note into focus', async (t) => {
@@ -987,9 +1158,14 @@ test('manual busy on top of a connected calendar extends the block and still boo
   const h = await setup(t)
   const token = await h.full()
   h.clock.now = at(15, 31)
-  assert.deepEqual((await h.ready(token)).calendar, { status: 'free', next: null })
+  assert.deepEqual(plain((await h.ready(token)).calendar), { status: 'free', next: null })
   await h.req('POST', '/busy', { token, body: { minutes: 45 } })
-  assert.deepEqual((await h.ready(token)).calendar, { status: 'busy', until: at(16, 16), next: null, manual: true })
+  assert.deepEqual(plain((await h.ready(token)).calendar), {
+    status: 'busy',
+    until: at(16, 16),
+    next: null,
+    manual: true,
+  })
   await h.incoming(1, 'Call?')
   const p = await h.preview(token, { messageId: (await h.ready(token)).inbox[0]?.id, option: 'offer' })
   assert.deepEqual(p.slots, ['16:30', '17:10', 'Tomorrow 09:00'])
@@ -997,7 +1173,7 @@ test('manual busy on top of a connected calendar extends the block and still boo
   await h.press(p.id, 0, h.tgf.sent.at(-1)?.id as number)
   assert.deepEqual([...h.calf.events.values()], [{ start: at(16, 30), end: at(17) }])
   await h.req('DELETE', '/busy', { token })
-  assert.deepEqual((await h.ready(token)).calendar, { status: 'free', next: at(16, 30) })
+  assert.deepEqual(plain((await h.ready(token)).calendar), { status: 'free', next: at(16, 30) })
 })
 
 test('failure states: no reply right, edited, deleted, 24 h window, disconnected bot', async (t) => {
@@ -1137,7 +1313,7 @@ test('disconnecting, deleting and retention leave no message text, tokens or sec
 
   assert.equal((await h.req('DELETE', '/integrations/calendar', { tma: h.tma() })).status, 200)
   assert.deepEqual(h.calf.revoked, ['refresh-secret'])
-  assert.deepEqual((await h.ready(token)).calendar, { status: 'not_connected' })
+  assert.deepEqual(plain((await h.ready(token)).calendar), { status: 'not_connected' })
 
   await h.incoming(3, 'After calendar')
   assert.deepEqual(
@@ -1221,7 +1397,7 @@ test('corrupted stored data falls back to safe defaults', async (t) => {
   h.db.run("UPDATE users SET settings = '{broken', google = 'not-a-sealed-token' WHERE id = ?", WEARER)
   h.db.run("INSERT INTO notices (id, user_id, payload, created) VALUES ('n1', ?, 'garbage', 0)", WEARER)
   const s = await h.ready(token)
-  assert.deepEqual(s.calendar, { status: 'not_connected' })
+  assert.deepEqual(plain(s.calendar), { status: 'not_connected' })
   assert.equal(s.timeZone, 'UTC')
   assert.deepEqual(s.notices, [])
   assert.ok(h.logs.some((line) => line.includes('google_token_unreadable')))
@@ -1413,6 +1589,9 @@ test('Urgent: a priced button on busy replies, one paid pass, priority through t
     })
   await pay(passId, ANNA, 10, 'charge-anna')
   await pay(passId, ANNA, 10, 'charge-anna')
+  const stars = async () => (await h.req<Me>('GET', '/me', { tma: h.tma() })).json.today.week.at(-1)?.stars
+  // A repeated payment update is counted once.
+  assert.equal(await stars(), 10)
   s = await h.ready(token)
   assert.deepEqual(
     s.notices.filter((n) => n.kind === 'urgent').map(({ id: _, ...n }) => n),
@@ -1455,6 +1634,8 @@ test('Urgent: a priced button on busy replies, one paid pass, priority through t
   h.tgf.refundOk = true
   assert.equal((await refund(passId)).status, 200)
   assert.equal((await refund(passId)).status, 200)
+  // Anna's 10 are taken back off the day; Bob's 25 stay.
+  assert.equal(await stars(), 25)
   assert.deepEqual(h.tgf.refunds, [
     { user: ANNA, charge: 'charge-anna' },
     { user: ANNA, charge: 'charge-anna' },

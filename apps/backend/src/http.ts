@@ -31,6 +31,8 @@ const CONTENT_TYPES: Record<string, string> = {
 
 const bearerToken = (req: IncomingMessage) => /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? null
 const initData = (req: IncomingMessage) => /^tma (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''
+// For the routes that the Mini App and the glasses app both call, each with its own kind of credentials.
+const credentials = (req: IncomingMessage) => ({ token: bearerToken(req), initData: initData(req) })
 const ok = (json: unknown = { ok: true }): RouteResponse => ({ status: 200, json })
 const field = (body: unknown, key: string) =>
   body && typeof body === 'object' ? (body as Record<string, unknown>)[key] : undefined
@@ -130,16 +132,15 @@ export function createHttp(svc: Service, options: HttpOptions) {
       async ({ req, body }) => {
         const json = await body()
         return ok(
-          svc.addTask(initData(req), field(json, 'title'), field(json, 'day') ?? null, field(json, 'note') ?? ''),
+          svc.addTask(credentials(req), field(json, 'title'), field(json, 'day') ?? null, field(json, 'note') ?? ''),
         )
       },
     ],
     [
       'DELETE',
       /^\/tasks\/(\d{1,15})$/,
-      // The Mini App and the glasses both complete tasks, each with its own kind of credentials.
       ({ req, params }) => {
-        svc.completeTask({ token: bearerToken(req), initData: initData(req) }, Number(params[0]))
+        svc.completeTask(credentials(req), Number(params[0]))
         return ok()
       },
     ],
@@ -185,7 +186,7 @@ export function createHttp(svc: Service, options: HttpOptions) {
         return ok()
       },
     ],
-    ['PATCH', /^\/settings$/, async ({ req, body }) => ok(svc.updateSettings(initData(req), await body()))],
+    ['PATCH', /^\/settings$/, async ({ req, body }) => ok(svc.updateSettings(credentials(req), await body()))],
     ['POST', /^\/google\/connect$/, ({ req }) => ok(svc.googleConnect(initData(req)))],
     [
       'GET',

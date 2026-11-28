@@ -1,0 +1,31 @@
+/* The page on the phone: what it adds to the shared kit. Imported after kit.css, so these rules win. */
+
+/* No tab bar here, so the room the Mini App keeps for it is not needed. */
+body {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+#toast {
+  bottom: calc(16px + env(safe-area-inset-bottom));
+}
+.code {
+  letter-spacing: 0.12em;
+}
+/* A task to pick for focus: the radio and its title share the row with the Done button. */
+.pick {
+  flex: 1;
+  justify-content: flex-start;
+  margin: 0;
+  min-width: 0;
+}
+.pick input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.even {
+  margin-top: 8px;
+}
+.even button {
+  flex: 1;
+}

@@ -89,7 +89,8 @@ CREATE TABLE IF NOT EXISTS manual_busy (
   end_at INTEGER NOT NULL,
   focus INTEGER NOT NULL DEFAULT 0,
   task_id INTEGER,
-  event_id TEXT
+  event_id TEXT,
+  counted INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -107,6 +108,15 @@ CREATE TABLE IF NOT EXISTS followups (
   contact TEXT NOT NULL,
   created INTEGER NOT NULL,
   UNIQUE (user_id, chat_id)
+);
+CREATE TABLE IF NOT EXISTS focus_days (
+  user_id INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  minutes INTEGER NOT NULL DEFAULT 0,
+  sessions INTEGER NOT NULL DEFAULT 0,
+  held INTEGER NOT NULL DEFAULT 0,
+  stars INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, day)
 );
 CREATE TABLE IF NOT EXISTS urgent (
   id TEXT PRIMARY KEY,
@@ -146,6 +156,7 @@ export function openDb(path: string) {
     ['manual_busy', 'focus', 'INTEGER NOT NULL DEFAULT 0'],
     ['manual_busy', 'task_id', 'INTEGER'],
     ['manual_busy', 'event_id', 'TEXT'],
+    ['manual_busy', 'counted', 'INTEGER NOT NULL DEFAULT 0'],
     ['users', 'practiced', 'INTEGER NOT NULL DEFAULT 0'],
     ['users', 'onboarded', 'INTEGER NOT NULL DEFAULT 0'],
     ['users', 'urgent_hint', 'INTEGER NOT NULL DEFAULT 0'],

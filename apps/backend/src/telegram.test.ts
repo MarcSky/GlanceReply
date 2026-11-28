@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { botApi, readUpdate, type Update } from './telegram.ts'
 
@@ -9,7 +12,11 @@ function stubFetch(t: TestContext, respond: (method: string, body: Record<string
   const original = globalThis.fetch
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
-    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    const raw = init?.body
+    const body = (raw instanceof FormData ? Object.fromEntries(raw) : JSON.parse(String(raw ?? '{}'))) as Record<
+      string,
+      unknown
+    >
     calls.push({ url, body })
     const out = respond(url.split('/').at(-1) ?? '', body)
     if (out instanceof Error) throw out
@@ -85,6 +92,49 @@ test('send reports delivery, a refusal, or throws when the outcome is unknown', 
   await assert.rejects(bot.send('c1', 200, 'x', []))
   assert.equal(await bot.edit('c1', 200, 1, 'x', []), false)
   await bot.answer('q', 'Booked')
+})
+
+test('the welcome picture is uploaded once, then sent by file_id; without it the caption goes as text', async (t) => {
+  const photo = join(tmpdir(), `welcome-${process.pid}.jpg`)
+  writeFileSync(photo, 'jpeg bytes')
+  t.after(() => rmSync(photo, { force: true }))
+  let refuse = false
+  const calls = stubFetch(t, (method) =>
+    method === 'sendPhoto'
+      ? refuse
+        ? { ok: false, description: 'Bad Request' }
+        : { ok: true, result: { photo: [{ file_id: 'small' }, { file_id: 'large' }] } }
+      : { ok: true, result: {} },
+  )
+  const bot = botApi('TOKEN')
+  const markup = { inline_keyboard: [[{ text: 'Open', web_app: { url: 'https://example.com/app/' } }]] }
+  assert.equal(await bot.welcome(1, photo, '<b>Hi</b>', 'Open', 'https://example.com/app/'), true)
+  // Multipart fields are strings; the keyboard travels as JSON, and the file as a blob.
+  assert.equal(calls[0]?.body.chat_id, '1')
+  assert.equal(calls[0]?.body.parse_mode, 'HTML')
+  assert.deepEqual(JSON.parse(String(calls[0]?.body.reply_markup)), markup)
+  assert.ok(calls[0]?.body.photo instanceof Blob)
+  assert.equal(await bot.welcome(2, photo, '<b>Hi</b>', 'Open', 'https://example.com/app/'), true)
+  assert.deepEqual(calls[1]?.body, {
+    chat_id: 2,
+    caption: '<b>Hi</b>',
+    parse_mode: 'HTML',
+    reply_markup: markup,
+    photo: 'large',
+  })
+
+  refuse = true
+  const fresh = botApi('TOKEN')
+  assert.equal(
+    await fresh.welcome(3, join(tmpdir(), 'missing.jpg'), '<b>Hi</b>', 'Open', 'https://example.com/app/'),
+    true,
+  )
+  assert.equal(await fresh.welcome(3, photo, '<b>Hi</b>', 'Open', 'https://example.com/app/'), true)
+  assert.deepEqual(
+    calls.slice(2).map((c) => c.url.split('/').at(-1)),
+    ['sendMessage', 'sendPhoto', 'sendMessage'],
+  )
+  assert.deepEqual(calls.at(-1)?.body, { chat_id: 3, text: '<b>Hi</b>', parse_mode: 'HTML', reply_markup: markup })
 })
 
 test('polling backs off after a refusal, skips unreadable updates and stops on abort', async (t) => {

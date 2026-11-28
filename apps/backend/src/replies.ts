@@ -38,8 +38,32 @@ export const TEXT = {
   event: (c: string) => `Call: ${c}`,
   // Generic on purpose: a task name could show private details in a shared calendar.
   focusEvent: 'Focus time',
-  welcome:
-    'GlanceReply answers your Telegram messages from Even Realities G2 glasses, with call times from your calendar. Open the app to pair your glasses and connect Google Calendar.',
+  // Telegram HTML, sent as a photo caption (at most 1024 characters). The text is fixed, so nothing needs escaping.
+  welcome: [
+    '<b>👓 GlanceReply</b>',
+    '<i>Answer Telegram from your Even Realities G2 glasses.</i>',
+    '',
+    '📩 <b>Read at a glance.</b> New messages show on the glasses, no phone in hand.',
+    '🔤 <b>Easy to read, even with dyslexia.</b> Every message comes whole, page by page, and Easy read sets it in short lines of about four words.',
+    '📅 <b>Reply with a real time.</b> Replies offer times that are free in your calendar, and a contact books a call with one tap.',
+    '🎯 <b>Focus for 25, 50 or 90 min.</b> Messages wait until you are done.',
+    '⭐ <b>Urgent, if you want it.</b> Someone who must reach you pays a few Stars to get through.',
+    '🔒 <b>Nothing is sent</b> until you tap Send.',
+    '',
+    '<blockquote>Setup takes a minute: pair the glasses, then connect Telegram. Google Calendar is optional.</blockquote>',
+  ].join('\n'),
+  // Plain text: Telegram shows the bot description (up to 512 characters) and the short one (up to 120) unformatted.
+  botDescription: [
+    '👓 Answer Telegram from your Even Realities G2 glasses.',
+    '',
+    '🔤 Easy to read, even with dyslexia: whole messages, page by page, in short lines.',
+    '📅 Replies offer times that are free in your calendar, and a contact books a call with one tap.',
+    '🎯 Focus for 25, 50 or 90 minutes: messages wait until you are done.',
+    '🔒 Nothing is sent until you tap Send.',
+    '',
+    'Tap Start to set it up.',
+  ].join('\n'),
+  botAbout: 'Answer Telegram from your G2 glasses, with call times from your calendar.',
   openApp: 'Open GlanceReply',
   practiceContact: 'Sam',
   practiceText: 'Hi! Can we have a quick call today?',

@@ -1,7 +1,9 @@
+import { join } from 'node:path'
 import { loadConfig } from './config.ts'
 import { openDb } from './db.ts'
 import { googleCalendar } from './google.ts'
 import { createHttp } from './http.ts'
+import { TEXT } from './replies.ts'
 import { createService, describeError, type Log } from './service.ts'
 import { botApi } from './telegram.ts'
 
@@ -22,6 +24,7 @@ const svc = createService({
   key: c.key,
   botToken: c.botToken,
   appUrl: `${c.publicUrl}/app/`,
+  welcomePhoto: join(c.miniappDir, 'welcome.jpg'),
   log,
 })
 const server = createHttp(svc, {
@@ -33,6 +36,7 @@ const server = createHttp(svc, {
 const stop = new AbortController()
 
 server.listen(c.port, () => log('listening', { port: c.port, mode: c.mode }))
+log('bot_described', { ok: await bot.describe(TEXT.botDescription, TEXT.botAbout).catch(() => false) })
 
 if (c.mode === 'webhook') {
   const r = await bot.setWebhook(`${c.publicUrl}/telegram/webhook`, c.webhookSecret)

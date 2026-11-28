@@ -14,7 +14,9 @@
     "build": "pnpm typecheck && pnpm --filter @glancereply/glasses --filter @glancereply/miniapp build",
     "pack:glasses": "pnpm --filter @glancereply/glasses pack:ehpk",
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test \"apps/*/src/**/*.test.ts\"",
-    "lint": "biome check ."
+    "lint": "biome check .",
+    "gallery": "pnpm --filter @glancereply/glasses gallery",
+    "showcase": "pnpm --filter @glancereply/glasses showcase"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

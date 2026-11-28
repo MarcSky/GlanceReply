@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { InboxMessage, Notice, Preview, ReadyState } from '@glancereply/contract'
+import type { Booking, InboxMessage, Notice, Preview, ReadyState } from '@glancereply/contract'
+import { TEXT } from './i18n.ts'
 import {
+  bytes,
   EASY_LINE_CHARS,
+  GLYPHS,
   HEADER_MAX,
   ITEM_MAX,
   LINE_CHARS,
+  MENU_MAX,
   READING_MAX,
   type Reading,
   render,
@@ -57,12 +61,18 @@ const preview: Preview = {
   contact: 'Anna',
   text: 'Busy till 15:30 (GMT+4). Free for a call at:',
   slots: ['15:40', '16:20', 'Tomorrow 09:00'],
+  offers: [
+    { start: at(15, 40), end: at(16, 25) },
+    { start: at(16, 20), end: at(17, 5) },
+    { start: at(33), end: at(33, 45) },
+  ],
   created: at(14, 55),
   urgent: null,
 }
 
 const home = { screen: 'home' } as const
 const labels = (p: ReturnType<typeof render>) => p.items.map((i) => i.label)
+const menuOf = (p: ReturnType<typeof render>) => (p.menu ?? []).map((i) => i.label)
 
 test('loading, offline and pairing screens', () => {
   assert.match(render({ status: 'loading' }, home, now).header, /Loading/)
@@ -70,13 +80,14 @@ test('loading, offline and pairing screens', () => {
   const pairing = render({ status: 'pairing', code: '123456', bot: '@GlanceReplyBot' }, home, now)
   assert.match(pairing.header, /Code: 123456/)
   assert.match(pairing.header, /@GlanceReplyBot/)
-  assert.deepEqual(labels(pairing), ['Exit'])
+  assert.deepEqual(labels(pairing), ['Waiting for the code...'])
 })
 
 test('meeting screen shows busy-until, minutes left and next block', () => {
   const p = render(base, home, now)
   assert.equal(p.header, 'Busy till 15:30 · 30 min left\nNext: 16:00\nNo new messages')
-  assert.deepEqual(labels(p), ['Focus', 'Exit'])
+  assert.deepEqual(labels(p), ['Focus'])
+  assert.deepEqual(menuOf(p), ['Exit'])
   assert.match(render(base, home, at(15, 29)).header, /1 min left/)
 })
 
@@ -90,9 +101,9 @@ test('meeting screen for free, unconnected and unavailable calendars and Telegra
 test('running late appears only with an upcoming booking', () => {
   const booked = { ...base, bookings: [{ id: 'b1', contact: 'Anna', start: at(15, 40), end: at(16, 10) }] }
   const p = render(booked, home, now)
-  assert.deepEqual(labels(p), ['Running late +10 · Anna 15:40', 'Focus', 'Exit'])
+  assert.deepEqual(labels(p), ['Running late +10 · Anna 15:40', 'Focus'])
   assert.deepEqual(p.items[0]?.action, { type: 'late', bookingId: 'b1' })
-  assert.deepEqual(labels(render(booked, home, at(15, 45))), ['Focus', 'Exit'])
+  assert.deepEqual(labels(render(booked, home, at(15, 45))), ['Focus'])
 })
 
 test('a message shows sender, time, text, reply options and two ways out', () => {
@@ -102,29 +113,25 @@ test('a message shows sender, time, text, reply options and two ways out', () =>
     now,
   )
   assert.equal(p.header, 'Anna · 14:52 (+1 waiting)\nHi! Can we have a quick call today?')
-  assert.deepEqual(labels(p), [
-    'Offer 15:40 +2',
-    'Reply after 15:30',
-    "Can't talk now",
-    'Later · back at 15:30',
-    'Menu',
-  ])
+  assert.deepEqual(labels(p), ['Offer 15:40 +2', 'Reply after 15:30', "Can't talk now", 'Later · back at 15:30'])
   assert.deepEqual(p.items[0]?.action, { type: 'reply', messageId: 1, option: 'offer' })
   assert.deepEqual(p.items[3]?.action, { type: 'skip', messageId: 1 })
-  assert.deepEqual(p.items[4]?.action, { type: 'go', nav: { screen: 'home', pin: 'menu', count: 2 } })
+  // The way back to the meeting screen is in the long-press menu, with Exit.
+  assert.deepEqual(menuOf(p), ['Menu', 'Exit'])
+  assert.deepEqual(p.menu?.[0]?.action, { type: 'go', nav: { screen: 'home', pin: 'menu', count: 2 } })
   assert.ok(p.items.every((i) => i.label.length <= ITEM_MAX))
   // With no busy block there is nothing to come back after, so the message can only be dropped.
   const free = render({ ...base, calendar: { status: 'free', next: null }, inbox: [msg({ options: [] })] }, home, now)
-  assert.deepEqual(labels(free), ['Skip', 'Menu'])
+  assert.deepEqual(labels(free), ['Skip'])
 })
 
 test('a message that cannot be answered offers no replies', () => {
   const old = render({ ...base, inbox: [msg({ answerable: false })] }, home, now)
   assert.match(old.header, /older than 24 h/)
-  assert.deepEqual(labels(old), ['Later · back at 15:30', 'Menu'])
+  assert.deepEqual(labels(old), ['Later · back at 15:30'])
   const noRight = render({ ...base, telegram: 'no_reply_right', inbox: [msg()] }, home, now)
   assert.match(noRight.header, /No permission to reply/)
-  assert.deepEqual(labels(noRight), ['Later · back at 15:30', 'Menu'])
+  assert.deepEqual(labels(noRight), ['Later · back at 15:30'])
 })
 
 test('the meeting screen stays reachable while messages wait, until something new arrives', () => {
@@ -132,8 +139,12 @@ test('the meeting screen stays reachable while messages wait, until something ne
   const menu = { screen: 'home', pin: 'menu', count: 2 } as const
   const p = render(s, menu, now)
   assert.match(p.header, /\n2 messages waiting$/)
-  assert.deepEqual(labels(p), ['Focus', 'Open queue (2)', 'Exit'])
-  assert.deepEqual(p.items[1]?.action, { type: 'go', nav: { screen: 'home', pin: 'inbox', count: 2 } })
+  assert.deepEqual(labels(p), ['Focus'])
+  assert.deepEqual(menuOf(p), ['Open queue (2)', 'Exit'])
+  assert.deepEqual(p.menu?.[0]?.action, { type: 'go', nav: { screen: 'queue' } })
+  // With one message there is nothing to choose between, so the queue opens on it.
+  const one = render({ ...s, inbox: [msg()] }, { screen: 'home', pin: 'menu', count: 1 }, now)
+  assert.deepEqual(one.menu?.[0]?.action, { type: 'go', nav: { screen: 'home', pin: 'inbox', count: 1 } })
   const grown = { ...s, inbox: [...s.inbox, msg({ id: 3 })] }
   assert.match(render(grown, menu, now).header, /^Anna · 14:52/)
   assert.deepEqual(settle(grown, menu), home)
@@ -181,20 +192,24 @@ test('notices come before messages', () => {
 })
 
 test('manual busy: offered when not busy, ended only when it was set by hand', () => {
-  const busyLabels = ['Busy 30 min', 'Busy 45 min', 'Busy 60 min', 'Focus', 'Exit']
+  const busyLabels = ['Busy 30 min', 'Busy 45 min', 'Busy 60 min', 'Focus']
   const unconnected = render({ ...base, calendar: { status: 'not_connected' } }, home, now)
   assert.deepEqual(labels(unconnected), busyLabels)
   assert.deepEqual(unconnected.items[1]?.action, { type: 'busy', minutes: 45 })
   assert.deepEqual(labels(render({ ...base, calendar: { status: 'free', next: null } }, home, now)), busyLabels)
   assert.deepEqual(labels(render({ ...base, calendar: { status: 'unavailable' } }, home, now)), ['Exit'])
+  assert.equal(render({ ...base, calendar: { status: 'unavailable' } }, home, now).menu, undefined)
   const manual = render(
     { ...base, calendar: { status: 'busy', until: at(15, 30), next: null, manual: true } },
     home,
     now,
   )
   assert.equal(manual.header, 'Busy till 15:30 · 30 min left\nNo new messages')
-  assert.deepEqual(labels(manual), ['End busy now', 'Exit'])
-  assert.deepEqual(manual.items[0]?.action, { type: 'free' })
+  // Nothing else to do here. The one list item asks before the block ends, so a stray tap cannot end it.
+  assert.deepEqual(labels(manual), ['Busy · Tap to end'])
+  assert.deepEqual(menuOf(manual), ['End busy now', 'Exit'])
+  assert.deepEqual(manual.items[0]?.action, { type: 'go', nav: { screen: 'end' } })
+  assert.deepEqual(manual.menu?.[0]?.action, { type: 'free' })
 })
 
 test('starting focus: a task first when there are any, then a length that ends before the next block', () => {
@@ -208,6 +223,14 @@ test('starting focus: a task first when there are any, then a length that ends b
   assert.deepEqual(labels(pick), ['No task', 'Write report', 'Back'])
   assert.deepEqual(pick.items[0]?.action, { type: 'go', nav: { screen: 'focus', task: null } })
   assert.deepEqual(pick.items[1]?.action, { type: 'go', nav: { screen: 'focus', task: 7 } })
+  // A long Cyrillic title fits the list's byte limit, not just its character count.
+  const russian = render(
+    { ...free, tasks: [{ id: 8, title: 'Подготовить презентацию для хакатона 👓 и отрепетировать' }] },
+    { screen: 'focus' },
+    now,
+  )
+  const title = labels(russian)[1] ?? ''
+  assert.ok(bytes(title) <= ITEM_MAX && title.startsWith('Подготовить') && !title.includes('�'))
 
   const lengths = render(free, { screen: 'focus', task: 7 }, now)
   assert.equal(lengths.header, 'Focus on:\nWrite report')
@@ -237,13 +260,21 @@ test('focus holds messages and notices back, shows a count, and can always be en
   }
   const p = render(focused, home, now)
   assert.equal(p.header, 'Focus till 15:25 · 25 min left\n2 messages waiting')
-  assert.deepEqual(labels(p), ['End focus now', 'Open queue (3)', 'Exit'])
-  assert.deepEqual(p.items[0]?.action, { type: 'free' })
+  // A tap on the one list item does not end focus by itself: it asks first, with Back as the default.
+  assert.deepEqual(labels(p), ['In focus · Tap to end'])
+  assert.deepEqual(menuOf(p), ['End focus now', 'Open queue (3)', 'Exit'])
+  assert.deepEqual(p.items[0]?.action, { type: 'go', nav: { screen: 'end' } })
+  const ask = render(focused, { screen: 'end' }, now)
+  assert.equal(ask.header, 'End focus now?')
+  assert.deepEqual(labels(ask), ['Back', 'End focus now'])
+  assert.deepEqual(ask.items[1]?.action, { type: 'free' })
+  assert.deepEqual(settle({ ...base, inbox: [], notices: [] }, { screen: 'end' }), { screen: 'home' })
+  assert.deepEqual(p.menu?.[0]?.action, { type: 'free' })
   assert.match(render({ ...focused, inbox: [msg()], notices: [] }, home, now).header, /\n1 message waiting$/)
   const quiet = render({ ...focused, inbox: [], notices: [] }, home, now)
   assert.match(quiet.header, /\nNo new messages$/)
-  assert.deepEqual(labels(quiet), ['End focus now', 'Exit'])
-  assert.deepEqual(labels(render({ ...focused, calendar: { status: 'unavailable' } }, home, now)).slice(0, 1), [
+  assert.deepEqual(labels(quiet), ['In focus · Tap to end'])
+  assert.deepEqual(menuOf(render({ ...focused, calendar: { status: 'unavailable' } }, home, now)).slice(0, 1), [
     'End focus now',
   ])
   const onTask = { ...focused, focus: { until: at(15, 25), task: 'Write report', note: null } }
@@ -263,7 +294,8 @@ test('the note of the task in focus is read page by page, and only Urgent interr
     calendar: { status: 'busy' as const, until: at(15, 25), next: null, manual: true },
     inbox: [msg()],
   }
-  assert.deepEqual(labels(render(focused, home, now)), ['Read note', 'End focus now', 'Open queue (1)', 'Exit'])
+  assert.deepEqual(labels(render(focused, home, now)), ['Read note'])
+  assert.deepEqual(menuOf(render(focused, home, now)), ['End focus now', 'Open queue (1)', 'Exit'])
   const first = render(focused, { screen: 'note', page: 0 }, now)
   assert.equal(first.header, 'Deck · 1/2\nOpen with the numbers.')
   assert.deepEqual(labels(first), ['More', 'Back'])
@@ -296,8 +328,9 @@ test('the queue can be opened during focus, and closes again by itself', () => {
   const peek = { screen: 'home', pin: 'inbox', count: 2 } as const
   const open = render(focused, peek, now)
   assert.match(open.header, /^Anna · 14:52/)
-  assert.deepEqual(labels(open).slice(-2), ['Later · back at 15:25', 'Back to focus'])
-  assert.deepEqual(open.items.at(-1)?.action, { type: 'go', nav: { screen: 'home' } })
+  assert.deepEqual(labels(open).at(-1), 'Later · back at 15:25')
+  assert.deepEqual(menuOf(open), ['Back to focus', 'Exit'])
+  assert.deepEqual(open.menu?.[0]?.action, { type: 'go', nav: { screen: 'home' } })
   assert.equal(settle(focused, peek), peek)
   // Emptied, or grown by a new message: the pin is over, and that message is held back like any other.
   assert.deepEqual(settle({ ...focused, inbox: [] }, peek), home)
@@ -335,8 +368,9 @@ test('the end of focus asks about the task; promised replies stay listed until m
   }
   const p = render(owing, home, now)
   assert.match(p.header, /\nReply to: Anna, Bob$/)
-  assert.deepEqual(labels(p), ['Focus', 'Reply to (2)', 'Exit'])
-  assert.deepEqual(p.items[1]?.action, { type: 'go', nav: { screen: 'followups' } })
+  assert.deepEqual(labels(p), ['Focus'])
+  assert.deepEqual(menuOf(p), ['Reply to (2)', 'Exit'])
+  assert.deepEqual(p.menu?.[0]?.action, { type: 'go', nav: { screen: 'followups' } })
   const list = render(owing, { screen: 'followups' }, now)
   assert.deepEqual(labels(list), ['Replied · Anna', 'Replied · Bob', 'Back'])
   assert.deepEqual(list.items[0]?.action, { type: 'replied', id: 3 })
@@ -413,7 +447,7 @@ test('a practice message is marked, can only be skipped, and is answered even wi
   const practice = msg({ id: 9, contact: 'Sam', practice: true })
   const p = render({ ...base, telegram: 'not_connected', inbox: [practice] }, home, now)
   assert.match(p.header, /^Practice · Sam · 14:52\n/)
-  assert.deepEqual(labels(p), ['Offer 15:40 +2', 'Reply after 15:30', "Can't talk now", 'Skip', 'Menu'])
+  assert.deepEqual(labels(p), ['Offer 15:40 +2', 'Reply after 15:30', "Can't talk now", 'Skip'])
   assert.deepEqual(p.items[3]?.action, { type: 'skip', messageId: 9 })
   const real = render({ ...base, telegram: 'not_connected', inbox: [msg()] }, home, now)
   assert.match(real.header, /Telegram not connected/)
@@ -431,7 +465,7 @@ test('the summary counts replies and Stars only when there are any', () => {
     stars: 10,
   }
   const p = render({ ...base, notices: [over] }, home, now)
-  assert.equal(p.header, 'Meeting over.\n3 replies sent from the glasses.\n10 ⭐ from urgent messages.')
+  assert.equal(p.header, 'Meeting over.\n3 replies sent from the glasses.\n10 ★ from urgent messages.')
   assert.equal(
     render({ ...base, notices: [{ ...over, replies: 1, stars: 0 }] }, home, now).header,
     'Meeting over.\n1 reply sent from the glasses.',
@@ -441,7 +475,7 @@ test('the summary counts replies and Stars only when there are any', () => {
 
 test('a preview with an Urgent button states its price', () => {
   const p = render({ ...base, inbox: [msg()] }, { screen: 'preview', preview: { ...preview, urgent: 10 } }, now)
-  assert.match(p.header, /\nAdds an Urgent button: 10 ⭐ to get through\.$/)
+  assert.match(p.header, /\nAdds an Urgent button: 10 ★ to get through\.$/)
   assert.doesNotMatch(render({ ...base, inbox: [msg()] }, { screen: 'preview', preview }, now).header, /Urgent/)
 })
 
@@ -462,18 +496,18 @@ test('urgent notices and messages get through focus; ordinary ones stay held', (
     notices: [{ id: 'n1', kind: 'booked' as const, contact: 'Bob', start: at(15, 40), local: false }, urgentNotice],
   }
   const notice = render(focused, home, now)
-  assert.equal(notice.header, 'URGENT\nAnna paid 10 ⭐ to reach you.')
+  assert.equal(notice.header, 'URGENT\nAnna paid 10 ★ to reach you.')
   assert.deepEqual(labels(notice), ['Keep', 'Refund'])
   assert.deepEqual(notice.items[0]?.action, { type: 'ack', noticeId: 'u1' })
   assert.deepEqual(notice.items[1]?.action, { type: 'refund', passId: 'pass1' })
   const refunded = render({ ...focused, notices: [{ ...urgentNotice, refunded: true }] }, home, now)
-  assert.equal(refunded.header, '10 ⭐ returned to Anna.')
+  assert.equal(refunded.header, '10 ★ returned to Anna.')
   assert.deepEqual(labels(refunded), ['OK'])
 
   const withoutNotice = { ...focused, notices: [focused.notices[0] as Notice] }
   const message = render(withoutNotice, home, now)
   assert.match(message.header, /^URGENT · Anna · 14:52/)
-  const leave = message.items.at(-1)
+  const leave = message.menu?.[0]
   assert.equal(leave?.label, 'Back to focus')
   assert.deepEqual(leave?.action, { type: 'go', nav: { screen: 'home', pin: 'menu', count: 3 } })
   const pinned = { screen: 'home', pin: 'menu', count: 3 } as const
@@ -494,7 +528,7 @@ const turnTo = (p: ReturnType<typeof render>, label: string) => {
 test('a long message is read page by page, with the replies on every page', () => {
   const text = Array.from({ length: 40 }, (_, i) => `word${i}`).join(' ')
   const s = { ...base, inbox: [msg({ text }), msg({ id: 2, contact: 'Bob' })] }
-  const replies = ['Offer 15:40 +2', 'Reply after 15:30', "Can't talk now", 'Later · back at 15:30', 'Menu']
+  const replies = ['Offer 15:40 +2', 'Reply after 15:30', "Can't talk now", 'Later · back at 15:30']
   const seen: string[] = []
   let nav: Parameters<typeof render>[1] = home
   let p = render(s, nav, now)
@@ -524,7 +558,6 @@ test('a long message is read page by page, with the replies on every page', () =
   assert.deepEqual(labels(render({ ...s, inbox: [msg({ text, answerable: false })] }, home, now)), [
     'More',
     'Later · back at 15:30',
-    'Menu',
   ])
 })
 
@@ -588,11 +621,11 @@ test('pasted text is read page by page, before pairing and offline too', () => {
   const read = { type: 'go', nav: reader }
 
   const pairing = { status: 'pairing', code: '123456', bot: '@GlanceReplyBot' } as const
-  assert.deepEqual(labels(render(pairing, home, now, reading)), ['Read', 'Exit'])
+  assert.deepEqual(labels(render(pairing, home, now, reading)), ['Read', 'Waiting for the code...'])
   assert.deepEqual(render(pairing, home, now, reading).items[0]?.action, read)
   assert.deepEqual(labels(render({ status: 'offline' }, home, now, reading)), ['Read', 'Exit'])
   const free = { ...base, calendar: { status: 'free', next: null } as const }
-  assert.deepEqual(labels(render(free, home, now, reading)).slice(-2), ['Read', 'Exit'])
+  assert.deepEqual(labels(render(free, home, now, reading)).slice(-1), ['Read'])
   assert.ok(!labels(render(free, home, now)).includes('Read'))
   assert.deepEqual(render(free, reader, now), render(free, home, now))
   assert.deepEqual(restoreNav(JSON.stringify(reader)), reader)
@@ -645,4 +678,233 @@ test('pasted text is restored from storage only in a usable shape', () => {
   assert.equal(render({ status: 'offline' }, reader, now, reading).header, '1/2\nOne.')
   assert.equal(render({ status: 'offline' }, reader, now, { ...reading, easy: true }).header, '1/2\nOne.')
   assert.equal(render({ status: 'offline' }, reader, now, { ...reading, text: 'Three.' }).header, '1/1\nThree.')
+})
+
+const day = [
+  { start: at(14, 30), end: at(15, 30) },
+  { start: at(17), end: at(18) },
+]
+
+test('every screen has a status bar, a hint for the ring and Exit in the menu, all within limits', () => {
+  assert.equal(render(base, home, now).status, 'Busy · 15:00')
+  // On a message the number waiting is said nowhere else, so the status bar has it.
+  const waiting = { ...base, inbox: [msg(), msg({ id: 2 })] }
+  assert.equal(render(waiting, home, now).status, 'Busy · 2 waiting · 15:00')
+  const focused = { ...base, focus: { until: at(15, 25), task: null, note: null } }
+  assert.equal(render(focused, home, now).status, 'Focus · 15:00')
+  // The home screen and the queue give the number in their text: the bar does not say it twice.
+  const held = render({ ...focused, inbox: waiting.inbox }, home, now)
+  assert.match(held.header, /2 messages waiting/)
+  assert.equal(held.status, 'Focus · 15:00')
+  assert.equal(render({ ...focused, inbox: waiting.inbox }, { screen: 'queue' }, now).status, 'Focus · 15:00')
+  // A notice held back by focus is not in that text, so the bar keeps the whole number.
+  const booked = { id: 'n1', kind: 'booked' as const, contact: 'Anna', start: at(15, 40), local: false }
+  assert.equal(
+    render({ ...focused, inbox: waiting.inbox, notices: [booked] }, home, now).status,
+    'Focus · 3 waiting · 15:00',
+  )
+  assert.equal(render({ ...base, calendar: { status: 'free', next: null } }, home, now).status, 'Free · 15:00')
+  // The app name stands in where there is no state to name.
+  assert.equal(render({ ...base, calendar: { status: 'not_connected' } }, home, now).status, 'GlanceReply · 15:00')
+  assert.equal(render({ status: 'offline' }, home, now).status, 'GlanceReply')
+  assert.equal(render(base, home, now).footer, 'Scroll · Tap · Hold: menu')
+  // Pairing can be left through the menu. Exit is not in the list, where a stray tap closed the app before
+  // the code was entered.
+  const pairing = render({ status: 'pairing', code: '123456', bot: '@GlanceReplyBot' }, home, now)
+  assert.deepEqual(labels(pairing), ['Waiting for the code...'])
+  assert.deepEqual(menuOf(pairing), ['Exit'])
+  assert.equal(pairing.footer, 'Scroll · Tap · Hold: menu')
+  const long = { ...base, followUps: [{ id: 1, contact: 'Александра Константинопольская' }] }
+  const menu = render({ ...long, followUps: Array.from({ length: 120 }, (_, id) => ({ id, contact: 'A' })) }, home, now)
+  assert.ok((menu.menu ?? []).every((item) => bytes(item.label) <= MENU_MAX))
+  assert.ok((render(long, home, now).menu ?? []).length <= 10)
+})
+
+test('strings written for the glasses use only glyphs the G2 font draws', () => {
+  const allowed = (text: string) => Array.from(text).every((ch) => /[\p{L}\p{N}\s]/u.test(ch) || GLYPHS.includes(ch))
+  const strings: string[] = []
+  const walk = (value: unknown): void => {
+    if (typeof value === 'string') strings.push(value)
+    else if (typeof value === 'function') strings.push(String(value(7, 7)))
+    else if (value && typeof value === 'object') Object.values(value).forEach(walk)
+  }
+  walk(TEXT)
+  for (const text of strings) assert.ok(allowed(text), text)
+  const urgent = { id: 'u1', kind: 'urgent' as const, passId: 'p', contact: 'Anna', stars: 10, refunded: false }
+  for (const p of [render(base, home, now), render({ ...base, notices: [urgent] }, home, now)])
+    for (const text of [p.status, p.footer, p.header, ...labels(p), ...menuOf(p)])
+      assert.ok(allowed(text ?? ''), text ?? '')
+})
+
+test('focus and busy blocks show a ring with the minutes left, the total and the waiting count', () => {
+  const focused = {
+    ...base,
+    focus: { until: at(15, 25), task: 'Deck', note: null, start: at(14, 35) },
+    inbox: [msg(), msg({ id: 2 })],
+  }
+  assert.deepEqual(render(focused, home, now).hero, { kind: 'ring', left: 25, total: 50, waiting: 2 })
+  assert.equal(render(focused, home, now).strip, undefined)
+  const meeting = {
+    ...base,
+    calendar: { status: 'busy' as const, until: at(15, 30), next: null, manual: false, since: at(14, 30) },
+  }
+  assert.deepEqual(render(meeting, home, now).hero, { kind: 'ring', left: 30, total: 60, waiting: 0 })
+  // An older backend sends no start: the ring is drawn full.
+  assert.deepEqual(render(base, home, now).hero, { kind: 'ring', left: 30, total: 30, waiting: 0 })
+  assert.equal(render({ ...base, calendar: { status: 'free', next: null } }, home, now).hero, undefined)
+})
+
+test('a free meeting screen shows the day strip: busy spans, calls booked here, now and hour ticks', () => {
+  const free = {
+    ...base,
+    calendar: { status: 'free' as const, next: at(17), day },
+    bookings: [{ id: 'b1', contact: 'Anna', start: at(16), end: at(16, 30) }],
+  }
+  const strip = render(free, home, now).strip
+  assert.equal(strip?.from, at(14))
+  assert.equal(strip?.to, at(23))
+  assert.equal(strip?.now, now)
+  assert.deepEqual(strip?.busy, day)
+  assert.deepEqual(strip?.mine, [{ start: at(16), end: at(16, 30) }])
+  assert.deepEqual(strip?.offers, [])
+  assert.deepEqual(
+    strip?.ticks.map((t) => t.label),
+    ['14', '16', '18', '20', '22'],
+  )
+  assert.equal(strip?.ticks[0]?.at, at(14))
+  // Without spans (no calendar, an older backend) or with an unreadable calendar, there is no strip.
+  assert.equal(render({ ...base, calendar: { status: 'free', next: null } }, home, now).strip, undefined)
+  assert.equal(render({ ...base, calendar: { status: 'unavailable' } }, home, now).strip, undefined)
+  // Malformed spans from the network are dropped, and their number is bounded.
+  const broken = [
+    null,
+    { start: 'x', end: 1 },
+    ...day,
+    ...Array.from({ length: 200 }, () => day[0]),
+  ] as unknown as typeof day
+  const kept = render({ ...free, calendar: { ...free.calendar, day: broken } }, home, now).strip?.busy ?? []
+  assert.equal(kept.length, 48)
+  assert.deepEqual(kept.slice(0, 2), day)
+  assert.equal(
+    render({ ...free, calendar: { ...free.calendar, day: 'x' as unknown as typeof day } }, home, now).strip,
+    undefined,
+  )
+  // Ticks follow local hours in a zone with a half-hour offset.
+  const india = render({ ...free, timeZone: 'Asia/Kolkata' }, home, now).strip
+  assert.ok(india?.ticks.every((t) => Number(t.label) % 2 === 0))
+  assert.equal((india?.ticks[0]?.at ?? 0) % (30 * 60_000), 0)
+})
+
+test("a preview outlines today's offered slots on the strip, and keeps all its text", () => {
+  const s = { ...base, calendar: { ...base.calendar, day }, inbox: [msg()] }
+  const p = render(s, { screen: 'preview', preview }, now)
+  // Each outline is as long as the call the backend will book, whatever the call length setting is.
+  assert.deepEqual(p.strip?.offers, [
+    { start: at(15, 40), end: at(16, 25) },
+    { start: at(16, 20), end: at(17, 5) },
+  ])
+  assert.equal(p.footer, 'Times checked against your calendar')
+  assert.equal(p.header, 'To Anna:\nBusy till 15:30 (GMT+4). Free for a call at:\n[15:40] [16:20] [Tomorrow 09:00]')
+  assert.deepEqual(labels(p), ['Send', 'Back'])
+  // Text too long for the space left by the strip: the preview keeps its full height.
+  const long = { ...preview, text: 'A long reply. '.repeat(12) }
+  const tall = render(s, { screen: 'preview', preview: long }, now)
+  assert.equal(tall.strip, undefined)
+  assert.match(tall.header, /Times will be bookable by tap\.$/)
+  assert.equal(render(s, { screen: 'preview', preview: { ...preview, slots: [] } }, now).strip, undefined)
+  // An older backend sends no intervals: the strip is drawn without outlines.
+  const { offers: _offers, ...old } = preview
+  assert.deepEqual(render(s, { screen: 'preview', preview: old }, now).strip?.offers, [])
+})
+
+test('offered times stay on the home strip until a contact takes one, and the text names them', () => {
+  const free = { ...base, calendar: { status: 'free' as const, next: at(17), day } }
+  const offers = [
+    { start: at(15, 40), end: at(16, 10) },
+    { start: at(16, 20), end: at(16, 50) },
+  ]
+  const open = render({ ...free, offers }, home, now)
+  assert.deepEqual(open.strip?.offers, offers)
+  // The picture repeats the text: the times are named, in the line "No new messages" would take.
+  assert.equal(open.header, 'Free now\nNext: 17:00\nOffered: 15:40, 16:20')
+  // With a message waiting, both lines are shown.
+  assert.match(
+    render({ ...free, offers, inbox: [msg()] }, { screen: 'home', pin: 'menu', count: 1 }, now).header,
+    /1 message waiting\nOffered: 15:40, 16:20$/,
+  )
+  // The contact took 15:40: the backend drops the reply's offers and sends the booking, drawn as a solid bar.
+  const taken = render({ ...free, bookings: [{ id: 'b1', contact: 'Anna', ...offers[0] }] as Booking[] }, home, now)
+  assert.deepEqual(taken.strip?.offers, [])
+  assert.deepEqual(taken.strip?.mine, [offers[0]])
+  assert.equal(taken.header, 'Free now\nNext: 17:00\nNo new messages')
+  // A time that has begun, one beyond the strip and a malformed one are not drawn or named.
+  const stale = [{ start: at(14, 50), end: at(15, 20) }, { start: at(23, 30), end: at(24) }, { start: 'x' }, null]
+  const none = render({ ...free, offers: stale as unknown as typeof offers }, home, now)
+  assert.deepEqual(none.strip?.offers, [])
+  assert.doesNotMatch(none.header, /Offered/)
+  // During focus the ring takes the place of the strip, and the home screen stays as short as it was.
+  const focused = { ...free, offers, focus: { until: at(15, 25), task: null, note: null } }
+  assert.doesNotMatch(render(focused, home, now).header, /Offered/)
+})
+
+test('booked, urgent and pairing screens carry their picture and keep the same words', () => {
+  const booked = { id: 'n1', kind: 'booked' as const, contact: 'Anna', start: at(15, 40), local: true }
+  const p = render({ ...base, notices: [booked] }, home, now)
+  assert.deepEqual(p.hero, { kind: 'check', time: '15:40', contact: 'Anna', local: true })
+  assert.equal(p.header, 'Anna picked 15:40.\nSaved in GlanceReply.')
+  const urgent = { id: 'u1', kind: 'urgent' as const, passId: 'p', contact: 'Anna', stars: 10, refunded: false }
+  assert.deepEqual(render({ ...base, notices: [urgent] }, home, now).hero, {
+    kind: 'big',
+    text: '★10',
+    caption: 'Anna',
+  })
+  const pairing = render({ status: 'pairing', code: '123456', bot: '@GlanceReplyBot' }, home, now)
+  assert.deepEqual(pairing.hero, { kind: 'big', text: '123456', caption: 'Pairing code' })
+  assert.match(pairing.header, /Code: 123456/)
+})
+
+test('the queue lists waiting messages with a mark and an age, and opens the one picked', () => {
+  const s = {
+    ...base,
+    focus: { until: at(15, 25), task: null, note: null },
+    inbox: [
+      msg({ id: 5, contact: 'Sam', urgent: true }),
+      msg({ options: [] }),
+      msg({ id: 2, contact: 'Max', received: at(13, 40) }),
+    ],
+  }
+  const queue = render(s, { screen: 'queue' }, now)
+  assert.deepEqual(labels(queue), ['★ Sam · 8m', 'Anna · 8m', '? Max · 1h', 'Back'])
+  const open = turnTo(queue, '? Max · 1h')
+  assert.deepEqual({ ...open }, { screen: 'home', pin: 'inbox', count: 3, open: 2 })
+  assert.match(render(s, open, now).header, /^Max · 13:40/)
+  // Answered or gone: back to the first waiting message; an empty queue closes.
+  const answered = { ...s, inbox: s.inbox.filter((m) => m.id !== 2) }
+  assert.deepEqual(settle(answered, open), { screen: 'home', pin: 'inbox', count: 3 })
+  assert.deepEqual(settle({ ...s, inbox: [] }, { screen: 'queue' }), home)
+  assert.equal(settle(s, open), open)
+})
+
+test('the end of a session shows what it produced as tiles, leaving zeros out', () => {
+  const over = {
+    id: 'n1',
+    kind: 'meeting_over' as const,
+    bookings: [{ contact: 'Anna', start: at(15, 40) }],
+    promised: [],
+    focus: true,
+    task: null,
+    replies: 2,
+    stars: 0,
+    minutes: 50,
+  }
+  assert.deepEqual(render({ ...base, notices: [over] }, home, now).hero, {
+    kind: 'tiles',
+    items: [
+      { big: '50', small: 'min focus' },
+      { big: '2', small: 'replies' },
+      { big: '1', small: 'booked' },
+    ],
+  })
+  const empty = { ...over, bookings: [], replies: 0, minutes: undefined }
+  assert.equal(render({ ...base, notices: [empty] }, home, now).hero, undefined)
 })
