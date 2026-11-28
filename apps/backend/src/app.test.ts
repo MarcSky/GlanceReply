@@ -41,7 +41,7 @@ type Body = {
 }
 type Res<T = Body> = { status: number; json: T }
 
-async function setup(t: TestContext, miniappDir: string | null = null) {
+async function setup(t: TestContext, miniappDir: string | null = null, cacheMs = 0) {
   const clock = { now: at(15) }
   const logs: string[] = []
   const log: Log = (event, data) => logs.push(JSON.stringify({ event, ...data }))
@@ -105,6 +105,7 @@ async function setup(t: TestContext, miniappDir: string | null = null) {
 
   const calf = {
     busy: [] as Interval[],
+    lists: 0,
     fail: false,
     // Milliseconds a free/busy read takes, to let two requests overlap as they do against Google.
     delay: 0,
@@ -118,7 +119,11 @@ async function setup(t: TestContext, miniappDir: string | null = null) {
       if (code !== 'good') throw new Error('bad code')
       return 'refresh-secret'
     },
-    calendars: async () => [{ id: 'me@test', name: 'Me', primary: true, timeZone: TZ }],
+    calendars: async () => {
+      calf.lists++
+      if (calf.fail) throw new Error('calendar down')
+      return [{ id: 'me@test', name: 'Me', primary: true, timeZone: TZ }]
+    },
     busy: async () => {
       if (calf.fail) throw new Error('calendar down')
       // Read at the start of the request; an event created while it is in flight is not in the answer.
@@ -151,7 +156,7 @@ async function setup(t: TestContext, miniappDir: string | null = null) {
     botToken: BOT,
     appUrl: 'https://glancereply.test/app/',
     log,
-    cacheMs: 0,
+    cacheMs,
   })
   const server = createHttp(svc, { webhookSecret: SECRET, miniappDir, corsOrigin: '*', log })
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
@@ -1898,4 +1903,22 @@ test('Easy read: off by default and for older accounts, validated, and reported 
   assert.equal(await me(), false)
   assert.equal((await h.ready(token)).easyRead, false)
   assert.equal((await h.req<Me>('GET', '/me', { tma: h.tma() })).json.settings.dayEnd, '18:00')
+})
+
+test('the Mini App polling /me asks Google for the calendar list once a minute, and retries after a failure', async (t) => {
+  const h = await setup(t, null, MIN)
+  await h.full()
+  const lists = async () => (await h.req('GET', '/me', { tma: h.tma() })).json.calendars
+  const entry = [{ id: 'me@test', name: 'Me', selected: true }]
+  h.calf.lists = 0
+  assert.deepEqual(await lists(), entry)
+  assert.deepEqual(await lists(), entry)
+  assert.equal(h.calf.lists, 1)
+
+  h.clock.now += MIN
+  h.calf.fail = true
+  assert.deepEqual(await lists(), [])
+  h.calf.fail = false
+  assert.deepEqual(await lists(), entry)
+  assert.equal(h.calf.lists, 3)
 })

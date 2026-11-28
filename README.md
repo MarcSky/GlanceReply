@@ -115,6 +115,7 @@ It takes **over 20 minutes** to get back into deep work after one interruption[^
 | 📱 **Phone page** | In the Even Realities app: start focus on a task, your week, Easy read, paste text; light and dark |
 | 📈 **A week of focus** | Today's minutes, 7-day chart, messages held, Stars kept; no streaks, counts kept 2 weeks |
 | 🧭 **Five tabs** | Today · Tasks · Calendar · Reading · More |
+| 🔄 **Always in sync** | Glasses, phone page and Mini App share one store; open pages refresh within seconds |
 
 > [!NOTE]
 > **Tested how:** Urgent against a fake Telegram, not yet with real Stars. Reading help and task notes by automated tests, not yet on real glasses or by a reader with dyslexia. Lens pictures in the Even Hub simulator, not yet on real glasses.

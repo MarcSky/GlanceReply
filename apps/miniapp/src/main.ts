@@ -4,6 +4,7 @@ import type { ErrorBody, GoogleConnect, Me, SettingsPatch, UrgentPrice } from '@
 import '../../glasses/src/kit.css'
 import { el, focusWeek, say, TASK_TITLE_MAX, textSection, weekSection } from '../../glasses/src/kit.ts'
 import { type Bucket, bucketOf, dateLabel, greeting, planDays } from './days.ts'
+import { changed } from './sync.ts'
 
 type WebApp = {
   initData: string
@@ -32,6 +33,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     method,
     headers: { authorization: `tma ${tg?.initData ?? ''}`, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
+    // Without a limit, one hung request would stop the polling below for good.
+    signal: AbortSignal.timeout(15_000),
   })
   const json = (await r.json().catch(() => ({}))) as T & Partial<ErrorBody>
   if (!r.ok) throw new Error(ERRORS[json.error ?? ''] ?? 'Something went wrong. Try again.')
@@ -599,8 +602,12 @@ const PAGES: Record<Route, (me: Me) => (HTMLElement | null)[]> = {
   more: (me) => [focusSection(me), urgentSection(me), pairSection(false), telegramSection(me), accountSection()],
 }
 
+// Counts redraws, so a poll answered after a newer load does not draw older data over it.
+let draws = 0
+
 function show(me: Me) {
   last = me
+  draws++
   // The setup steps have no tabs, and deleting the account leads back to them.
   const setup = me.setup !== 'done'
   if (setup) route = 'today'
@@ -639,3 +646,16 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void load()
 })
 void load()
+
+// The glasses and their phone page change the same data (focus, tasks, Easy read), so poll while open.
+// Never while the wearer is typing in a field: a redraw would replace it.
+let polling = false
+setInterval(async () => {
+  const typing = document.activeElement?.matches('input:not([type=checkbox], [type=radio]), textarea, select')
+  if (polling || typing || document.visibilityState !== 'visible') return
+  polling = true
+  const before = draws
+  const me = await call<Me>('GET', '/me').catch(() => null)
+  polling = false
+  if (me && draws === before && changed(last, me)) show(me)
+}, 5000)

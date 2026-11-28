@@ -22,7 +22,7 @@ import type {
 } from '@glancereply/contract'
 import { hash, newCode, newId, newToken, seal, unseal, verifyInitData } from './crypto.ts'
 import type { Db } from './db.ts'
-import type { Calendar } from './google.ts'
+import type { Calendar, CalendarInfo } from './google.ts'
 import { dayPhrase, isCallRequest, lateText, options, type ReplyCtx, replyText, slotLabel, TEXT } from './replies.ts'
 import { blockAt, computeSlots, type Interval, lateSlot, merge, nextBusy, slotValid, subtract } from './slots.ts'
 import type {
@@ -259,6 +259,8 @@ export function createService(deps: Deps) {
   const { db, telegram, calendar, log } = deps
   const cacheMs = deps.cacheMs ?? 60_000
   const busyCache = new Map<number, { at: number; result: BusyResult }>()
+  // The Mini App asks for /me every few seconds while open. Keyed by the sealed token, so a reconnect misses.
+  const listCache = new Map<number, { at: number; google: string; list: CalendarInfo[] }>()
   let lastPurge = Number.NEGATIVE_INFINITY
 
   // The bot itself only answers /start, in its own private chat, with a picture and a button that opens the Mini App.
@@ -512,6 +514,16 @@ export function createService(deps: Deps) {
     return result
   }
 
+  // A failed read is not cached, so the next request tries Google again.
+  async function calendarList(user: UserRow, token: string): Promise<CalendarInfo[]> {
+    const now = deps.now()
+    const hit = listCache.get(user.id)
+    if (hit && hit.google === user.google && now - hit.at < cacheMs) return hit.list
+    const list = await calendar.calendars(token)
+    if (user.google) listCache.set(user.id, { at: now, google: user.google, list })
+    return list
+  }
+
   async function calendarContext(user: UserRow, fresh: boolean): Promise<CalendarContext> {
     const settings = settingsOf(user)
     const now = deps.now()
@@ -586,6 +598,7 @@ export function createService(deps: Deps) {
     // Two weeks cover the seven days shown, in any time zone.
     db.run('DELETE FROM focus_days WHERE day < ?', localDate(now - 14 * DAY, 'UTC'))
     for (const [userId, entry] of busyCache) if (now - entry.at > 10 * MIN) busyCache.delete(userId)
+    for (const [userId, entry] of listCache) if (now - entry.at > 10 * MIN) listCache.delete(userId)
   }
 
   function trackBusyBlock(user: UserRow, ctx: CalendarContext) {
@@ -1462,8 +1475,7 @@ export function createService(deps: Deps) {
       const token = googleTokenOf(user)
       let calendars: CalendarEntry[] = []
       if (token)
-        calendars = await calendar
-          .calendars(token)
+        calendars = await calendarList(user, token)
           .then((list) => list.map((c) => ({ id: c.id, name: c.name, selected: settings.calendars.includes(c.id) })))
           .catch(() => [])
       const ctx = await calendarContext(user, false)
