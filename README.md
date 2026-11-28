@@ -11,15 +11,33 @@ Two taps on the ring · no phone · no talking
 ![Even Realities G2](https://img.shields.io/badge/Even%20Realities-G2-22c55e)
 ![Telegram Business API](https://img.shields.io/badge/Telegram-Business%20API-26a5e4?logo=telegram&logoColor=white)
 ![Google Calendar](https://img.shields.io/badge/Google-Calendar-4285f4?logo=googlecalendar&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
-![Node 22.13+](https://img.shields.io/badge/node-22.13%2B-3c873a?logo=nodedotjs&logoColor=white)
-![Backend runtime dependencies: 0](https://img.shields.io/badge/backend%20runtime%20deps-0-22c55e)
 
-[30 seconds](#-30-seconds) · [The idea](#-the-idea) · [See it](#-see-it) · [Features](#-features) · [Guarantees](#-guarantees) · [How it works](#-how-it-works) · [Run it](#-run-locally)
+[Why](#-your-attention-is-under-attack) · [30 seconds](#-30-seconds) · [See it](#-see-it) · [Features](#-features) · [Guarantees](#-guarantees) · [How it works](#-how-it-works) · [Run it](#-run-locally)
 
 </div>
 
 ---
+
+## 🔥 Your attention is under attack
+
+You sit down to do the one thing that matters today. Then the phone buzzes.
+*"Got a minute?"* *"Can we call?"* *"Quick question…"*
+
+You look. Just once. And the work is gone.
+
+It takes **over 20 minutes** to get back into deep work after one interruption[^1]. With **ADHD**, every ping is a door that is hard to close again. With **dyslexia**, a wall of small text is a task of its own.
+
+**GlanceReply is a daily organizer that takes your attention back.**
+
+- 🛡️ **Distractions wait.** During a focus session the glasses hold messages back and give them to you later as one batch.
+- 📅 **Nothing urgent gets lost.** Whoever needs you gets a reply in two taps, with free times from your calendar.
+- 🗂️ **One thing at a time.** The task in focus and a timer. Nothing else in front of your eyes.
+- 📖 **Reading that does not fight you.** One page at a time; Easy read breaks text into short lines, made for dyslexia.
+- 👓 **All on your glasses.** No phone in your hand, no feed to fall into.
+
+> **Work feels good again when the world can wait.**
+
+[^1]: Gloria Mark (UC Irvine) in the [Gallup Business Journal](https://news.gallup.com/businessjournal/23146/too-many-interruptions-work.aspx): interrupted work was resumed after 23 min 15 s on average.
 
 ## ⚡ 30 seconds
 
@@ -35,19 +53,6 @@ Two taps on the ring · no phone · no talking
 > **For:** G2 owners who spend the day in meetings, lectures or on stage
 > **Built before 23 Nov 2026:** all except the reading help (pages, Easy read, pasted text), tasks by day, task notes and the tabbed Mini App
 
-## 🧩 The idea
-
-**One thing in front of your eyes at a time. Your calendar decides which.**
-
-| | Step | On the glasses |
-|:-:|---|---|
-| 1 | 🗂️ **Plan** | Tasks by day, each with an optional note |
-| 2 | 🛡️ **Protect** | Focus on a task: messages wait, replies offer only times after it |
-| 3 | 📖 **Read** | Notes, long messages and pasted text, one page at a time; Easy read for dyslexia |
-| 4 | 💬 **Reply** | Two taps, with times from the same calendar |
-
-One calendar drives both sides: it tells contacts when you are free, and tells Focus how long you have.
-
 ## 👓 See it
 
 <img src="design/showcase/easy-read.png" alt="The same long message on the lens twice: in full lines, and with Easy read in short lines of about four words" width="100%" />
@@ -60,7 +65,7 @@ One calendar drives both sides: it tells contacts when you are free, and tells F
 
 <img src="design/showcase/phone.png" alt="The phone page in the Even Realities app showing the focus session and a week of focus, next to the focus ring on the lens" width="100%" />
 
-<sub>Even Hub simulator, made-up data. `pnpm gallery` takes the shots, `pnpm showcase` builds these pictures.</sub>
+<sub>Even Hub simulator, made-up data.</sub>
 
 ## ✨ Features
 
@@ -69,7 +74,7 @@ One calendar drives both sides: it tells contacts when you are free, and tells F
 | | |
 |---|---|
 | 🗓️ **Calendar-aware times** | Free in your calendar, inside working hours, outside your daily break |
-| 👆 **One-tap booking** | The contact picks a button; one offer books at most one event |
+| 👆 **One-tap booking** | The contact picks a button and the call is in your calendar |
 | ⏱️ **Running late** | +10 min to the contact, event moved |
 | 💬 **Later · Reply to** | *Later* returns the message after the meeting; *"Will reply later"* keeps the contact on a list for 7 days |
 | 🧪 **Practice message** | Arrives right after pairing; its reply goes to nobody |
@@ -80,7 +85,7 @@ One calendar drives both sides: it tells contacts when you are free, and tells F
 | | |
 |---|---|
 | ⭕ **Focus 25 / 50 / 90** | A ring with minutes left; messages wait as a count; nobody is answered for you |
-| ✅ **Tasks by day** | Today, one of the next 6 days, or any day; unfinished ones stay; done ones are deleted |
+| ✅ **Tasks by day** | Today, one of the next 6 days, or any day; unfinished ones stay; done ones are deleted, and 🗑 deletes one without doing it |
 | 📝 **Task notes** | Up to 2,000 characters, read on the lens during focus on that task |
 | 📥 **Queue** | Hold for the menu: ★ paid, ? asks for a call, minutes waited |
 | 📊 **Summary** | When a block ends: minutes focused, replies sent, calls booked, Stars, who you promised |
@@ -109,7 +114,6 @@ One calendar drives both sides: it tells contacts when you are free, and tells F
 | 📱 **Phone page** | In the Even Realities app: start focus on a task, your week, Easy read, paste text; light and dark |
 | 📈 **A week of focus** | Today's minutes, 7-day chart, messages held, Stars kept; no streaks, counts kept 2 weeks |
 | 🧭 **Five tabs** | Today · Tasks · Calendar · Reading · More |
-| ⚙️ **Setup** | Pair the glasses → connect Telegram → Google Calendar if you want it |
 
 > [!NOTE]
 > **Tested how:** Urgent against a fake Telegram, not yet with real Stars. Reading help and task notes by automated tests, not yet on real glasses or by a reader with dyslexia. Lens pictures in the Even Hub simulator, not yet on real glasses.
@@ -173,8 +177,6 @@ Or put `VITE_API_URL` and `VITE_BOT_NAME` in `.env` and run `make g2`: glasses d
 2. Telegram → **Settings → Telegram Business → Chatbots** → add the bot, choose chats, allow replies
 3. Enter the code from the glasses in the Mini App → a practice message arrives
 4. Connect Google Calendar, or use **Busy 30 / 45 / 60** on the glasses
-
-Real tokens, domains and server names live in `.env` and your shell, never in a committed file.
 
 ## 📦 Deploy
 

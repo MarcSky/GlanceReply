@@ -73,6 +73,21 @@ export function createPhone(api: Api) {
             onclick: () => void act(() => api.call('DELETE', `/tasks/${task.id}`)),
           })
         : null,
+      // A delete cannot be undone, so it takes a second tap. Not window.confirm: WebViews may not show JS dialogs.
+      task
+        ? el('button', {
+            className: 'danger icon',
+            textContent: '🗑',
+            title: TEXT.phone.remove(task.title),
+            ariaLabel: TEXT.phone.remove(task.title),
+            onclick: (e: Event) => {
+              const button = e.currentTarget as HTMLButtonElement
+              if (button.dataset.armed) return void act(() => api.call('DELETE', `/tasks/${task.id}`))
+              button.dataset.armed = '1'
+              button.textContent = TEXT.phone.removeSure
+            },
+          })
+        : null,
     )
   }
 

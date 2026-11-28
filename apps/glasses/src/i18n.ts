@@ -130,6 +130,8 @@ export const TEXT = {
     newTask: 'New task for today',
     addTask: 'Add task',
     done: (title: string) => `Done: ${title}`,
+    remove: (title: string) => `Delete: ${title}`,
+    removeSure: 'Delete?',
     start: 'Start, messages wait until you are done',
     minutes: (n: number) => `${n} min`,
     week: 'Your week',

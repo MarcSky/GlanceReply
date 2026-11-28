@@ -175,6 +175,17 @@ function tasksPage(me: Me) {
             ariaLabel: `Done: ${task.title}`,
             onclick: () => void act(() => call('DELETE', `/tasks/${task.id}`), 'Done ✓'),
           }),
+          // Same request as Done (nothing is kept about either), but a delete cannot be undone, so it asks first.
+          el('button', {
+            className: 'danger icon',
+            textContent: '🗑',
+            title: 'Delete',
+            ariaLabel: `Delete: ${task.title}`,
+            onclick: () =>
+              void confirm(`Delete "${task.title}"?`).then((yes) => {
+                if (yes) void act(() => call('DELETE', `/tasks/${task.id}`), 'Task deleted')
+              }),
+          }),
         ),
       ]
     })
