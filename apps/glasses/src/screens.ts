@@ -265,7 +265,7 @@ function calendarLines(state: ReadyState, now: number): (string | null)[] {
 // The state comes over the network: keep only well-formed spans, and a bounded number of them.
 const spans = (list: unknown): Span[] =>
   (Array.isArray(list) ? (list as Span[]) : [])
-    .filter((span) => Number.isFinite(span?.start) && Number.isFinite(span?.end))
+    .filter((span) => Number.isFinite(span?.start) && Number.isFinite(span?.end) && span.end > span.start)
     .slice(0, SPANS_MAX)
     .map(({ start, end }) => ({ start, end }))
 

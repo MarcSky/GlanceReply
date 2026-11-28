@@ -1,3 +1,4 @@
+import type { Span } from '@glancereply/contract'
 import { TEXT } from './i18n.ts'
 import type { Art, Strip } from './screens.ts'
 
@@ -124,27 +125,31 @@ function big(g: CanvasRenderingContext2D, art: Extract<Art, { kind: 'big' }>) {
 
 function strip(g: CanvasRenderingContext2D, art: Strip) {
   const { width } = STRIP
-  const x = (t: number) => ((t - art.from) / (art.to - art.from)) * width
+  // Whole pixels only: a fractional x smears every edge into grey, which the lens shows as a blur.
+  const x = (t: number) => Math.round(((t - art.from) / (art.to - art.from)) * width)
   const bar = (span: { start: number; end: number }, top: number, height: number) => {
     const left = Math.max(0, x(span.start))
     const right = Math.min(width, x(span.end))
     if (right > left) g.fillRect(left, top, Math.max(2, right - left), height)
   }
+  // Everything stands on the axis and nothing crosses it, so the labels below stay clear.
   g.fillStyle = MID
-  g.fillRect(0, 27, width, 2)
-  for (const span of art.busy) bar(span, 12, 16)
+  g.fillRect(0, 26, width, 2)
+  for (const span of art.busy) bar(span, 14, 12)
   // Calls booked through GlanceReply are brighter and taller than other busy time.
   g.fillStyle = FULL
-  for (const span of art.mine) bar(span, 8, 20)
-  // An offered slot is an outline as long as the call: free time the contact may take.
+  for (const span of art.mine) bar(span, 10, 16)
+  // An offered slot is an outline as long as the call: free time the contact may take. Offers that overlap
+  // share one outline with a notch at each start; separate outlines drawn over each other read as a tangle.
   g.strokeStyle = FULL
-  g.lineWidth = 2
-  for (const span of art.offers) {
-    const left = x(span.start)
-    g.strokeRect(left + 1, 6, Math.max(8, Math.min(width, x(span.end)) - left - 2), 26)
-  }
   g.fillStyle = FULL
-  g.fillRect(x(art.now) - 1, 1, 3, 34)
+  g.lineWidth = 2
+  for (const run of offerRuns(art.offers)) {
+    const left = x(run.start)
+    g.strokeRect(left + 1, 5, Math.max(8, Math.min(width, x(run.end)) - left - 2), 20)
+    for (const start of run.starts.slice(1)) g.fillRect(x(start), 4, 2, 6)
+  }
+  g.fillRect(x(art.now) - 1, 0, 3, 28)
   // Bold and as large as the strip allows: thin 12 px digits are the first thing to vanish on a lens.
   g.font = `bold ${SMALL}px ${FONT}`
   g.textAlign = 'center'
@@ -153,6 +158,21 @@ function strip(g: CanvasRenderingContext2D, art: Strip) {
     g.fillRect(x(tick.at), 29, 1, 4)
     g.fillText(tick.label, Math.min(Math.max(x(tick.at), 8), width - 8), 43)
   }
+}
+
+// Offers that overlap or touch, joined into runs. `starts` lists every offer's start in the run, first included.
+export function offerRuns(offers: Span[]): { start: number; end: number; starts: number[] }[] {
+  const runs: { start: number; end: number; starts: number[] }[] = []
+  for (const span of [...offers].sort((a, b) => a.start - b.start)) {
+    const last = runs.at(-1)
+    if (last && span.start <= last.end) {
+      last.end = Math.max(last.end, span.end)
+      last.starts.push(span.start)
+    } else {
+      runs.push({ start: span.start, end: span.end, starts: [span.start] })
+    }
+  }
+  return runs
 }
 
 // Two by two: a large number over a small word.

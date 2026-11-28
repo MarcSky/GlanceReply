@@ -791,6 +791,8 @@ test('a free meeting screen shows the day strip: busy spans, calls booked here, 
   const broken = [
     null,
     { start: 'x', end: 1 },
+    { start: at(18), end: at(17) },
+    { start: at(18), end: at(18) },
     ...day,
     ...Array.from({ length: 200 }, () => day[0]),
   ] as unknown as typeof day
