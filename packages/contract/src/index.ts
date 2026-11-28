@@ -13,6 +13,8 @@ export type Settings = {
   breakEnd: string
   // Also put focus sessions into Google Calendar, as a busy event with a generic title.
   focusEvent: boolean
+  // During focus, answer a contact's first message on its own: busy until when, and the free times after it.
+  focusAutoReply: boolean
   // Stars a contact pays to get through during a busy block. 0 is off.
   urgentPrice: UrgentPrice
   easyRead: boolean

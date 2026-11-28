@@ -415,19 +415,23 @@ function calendarSection(me: Me, suggest = false) {
           })
         : null,
     )
+  const boxes: HTMLInputElement[] = []
+  const rows = me.calendars.map((c) => {
+    const box = el('input', { type: 'checkbox', checked: c.selected, value: c.id })
+    box.onchange = () => save({ calendars: boxes.filter((b) => b.checked).map((b) => b.value) }, '')
+    boxes.push(box)
+    return field(c.name, box)
+  })
+  const focusEvent = el('input', { type: 'checkbox', checked: me.settings.focusEvent })
+  focusEvent.onchange = () => save({ focusEvent: focusEvent.checked }, '')
   return el(
     'section',
     {},
     el('h2', {}, 'Google Calendar'),
     el('p', { className: 'pill' }, '✓ Connected'),
     el('h3', {}, 'Count as busy'),
-    ...me.calendars.map((c) =>
-      field(c.name, el('input', { type: 'checkbox', checked: c.selected, name: 'calendar', value: c.id })),
-    ),
-    field(
-      'Add focus sessions to the calendar',
-      el('input', { type: 'checkbox', checked: me.settings.focusEvent, name: 'focus-event' }),
-    ),
+    ...rows,
+    field('Add focus sessions to the calendar', focusEvent),
     el('button', {
       className: 'danger',
       textContent: 'Disconnect',
@@ -496,11 +500,6 @@ function callTimesSection(me: Me) {
           breakStart: breakStart.value,
           breakEnd: breakEnd.value,
         }
-        // Present only while Google Calendar is connected (see calendarSection).
-        const calendars = [...app.querySelectorAll<HTMLInputElement>('input[name=calendar]')]
-        if (calendars.length) patch.calendars = calendars.filter((box) => box.checked).map((box) => box.value)
-        const focusEvent = app.querySelector<HTMLInputElement>('input[name=focus-event]')
-        if (focusEvent) patch.focusEvent = focusEvent.checked
         save(patch)
       },
     }),
@@ -532,6 +531,22 @@ function urgentSection(me: Me) {
   )
   price.onchange = () => save({ urgentPrice: Number(checkedIn(price)[0]) as UrgentPrice }, '')
   return el('section', {}, el('h2', {}, 'Urgent'), el('h3', {}, 'Price to reach you while busy'), price)
+}
+
+function focusSection(me: Me) {
+  const auto = el('input', { type: 'checkbox', checked: me.settings.focusAutoReply })
+  auto.onchange = () => save({ focusAutoReply: auto.checked }, '')
+  return el(
+    'section',
+    {},
+    el('h2', {}, 'Focus'),
+    field('Reply for me during focus', auto),
+    el(
+      'p',
+      { className: 'hint' },
+      'The first message from each contact gets “Busy till 15:25. Free for a call at:” with free times after your session, and the Urgent button if it has a price.',
+    ),
+  )
 }
 
 function accountSection() {
@@ -581,7 +596,7 @@ const PAGES: Record<Route, (me: Me) => (HTMLElement | null)[]> = {
   tasks: tasksPage,
   calendar: (me) => [calendarSection(me), callTimesSection(me)],
   reading: readingPage,
-  more: (me) => [urgentSection(me), pairSection(false), telegramSection(me), accountSection()],
+  more: (me) => [focusSection(me), urgentSection(me), pairSection(false), telegramSection(me), accountSection()],
 }
 
 function show(me: Me) {

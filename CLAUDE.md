@@ -64,10 +64,10 @@ Telegram Mini App (apps/miniapp, served by backend at /app/) ──┘
 
 ### Invariants (from README and spec; tests check them)
 
-- Nothing is sent without the Send tap, and the sent text is exactly the preview. Sends are idempotent through a client-generated `key`.
+- Nothing is sent without the Send tap, and the sent text is exactly the preview. The one exception is the focus auto-reply (`focusAutoReply`, off by default, `autoReplyInFocus` in `service.ts`). Sends are idempotent through a client-generated `key`.
 - An offered slot is checked against the calendar at preview, again before send (the result can be `changed`, with a new preview), and again when the contact taps it. One offer books at most one event.
 - If a connected calendar cannot be read, replies carry no time. Without a calendar, a reply carries a time only while manual busy (30/45/60 min) is active. Bookings are then kept locally (`LOCAL_EVENT`).
-- A focus session (25/50/90 min) is a manual busy block with `focus = 1`, an optional task and an optional calendar event. The backend still returns the inbox; `render` in `screens.ts` holds messages and notices back while `state.focus` is set. Nothing is answered automatically.
+- A focus session (25/50/90 min) is a manual busy block with `focus = 1`, an optional task and an optional calendar event. The backend still returns the inbox; `render` in `screens.ts` holds messages and notices back while `state.focus` is set; Urgent and booked notices get through. With `focusAutoReply` on, a contact's first message in the session gets an offer (times after the session, free in the calendar) or "Busy till", plus the Urgent button. The reply is not linked to the message, which still waits for the wearer.
 - "Later" during a busy block sets a message to `deferred`; it turns `pending` again when the block ends (`trackBusyBlock`). Outside a block it is `skipped` and its text is deleted at once.
 - Every picture on the lens repeats what its text says. Strings for the glasses use only characters in `GLYPHS` (others are drawn as nothing on G2); a test checks it.
 - The day strip outlines only times a contact can still take: slots of sent offers that are in the future and still free (`openOffers`), sent as intervals of the call length. The glasses never parse a time from a label.

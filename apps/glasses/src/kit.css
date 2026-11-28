@@ -203,6 +203,8 @@ ol {
   border: 2px solid var(--line);
   border-radius: 16px;
   cursor: pointer;
+  /* The card's width comes from the page, not from the unbreakable lens lines inside it. */
+  container-type: inline-size;
 }
 .look:has(input:checked) {
   border-color: var(--accent);
@@ -237,6 +239,9 @@ ol {
     "SF Mono",
     Menlo,
     monospace;
+  /* A lens line is up to 40 characters (LINE_CHARS) at about 0.6em each, plus the 28px padding: shrink the
+     type on narrow phones so a whole line fits instead of being cut off. */
+  font-size: min(13px, (100cqi - 28px) / 25);
   white-space: pre;
   overflow: hidden;
 }

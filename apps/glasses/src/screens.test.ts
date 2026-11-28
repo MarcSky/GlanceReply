@@ -256,7 +256,7 @@ test('focus holds messages and notices back, shows a count, and can always be en
     focus: { until: at(15, 25), task: null, note: null },
     calendar: { status: 'busy' as const, until: at(15, 25), next: null, manual: true },
     inbox: [msg(), msg({ id: 2 })],
-    notices: [{ id: 'n1', kind: 'booked' as const, contact: 'Anna', start: at(15, 40), local: false }],
+    notices: [{ id: 'n1', kind: 'late_calendar_failed' as const, contact: 'Anna' }],
   }
   const p = render(focused, home, now)
   assert.equal(p.header, 'Focus till 15:25 · 25 min left\n2 messages waiting')
@@ -401,7 +401,13 @@ test('preview of a deleted or edited message cannot be sent', () => {
   const edited = render({ ...base, inbox: [msg({ edited: at(14, 56) })] }, { screen: 'preview', preview }, now)
   assert.match(edited.header, /edited/)
   assert.deepEqual(labels(edited), ['Back'])
-  const late = { ...preview, messageId: null, bookingId: 'b1', slots: [], text: 'Running 10 min late. 15:50 (GMT+4)?' }
+  const late = {
+    ...preview,
+    messageId: null,
+    bookingId: 'b1',
+    slots: [],
+    text: 'Running 10 min late. Moved our call to 15:50 (GMT+4).',
+  }
   assert.deepEqual(labels(render(base, { screen: 'preview', preview: late }, now)), ['Send', 'Back'])
 })
 
@@ -479,7 +485,7 @@ test('a preview with an Urgent button states its price', () => {
   assert.doesNotMatch(render({ ...base, inbox: [msg()] }, { screen: 'preview', preview }, now).header, /Urgent/)
 })
 
-test('urgent notices and messages get through focus; ordinary ones stay held', () => {
+test('urgent and booked notices and urgent messages get through focus; ordinary ones stay held', () => {
   const urgentNotice = {
     id: 'u1',
     kind: 'urgent' as const,
@@ -503,8 +509,13 @@ test('urgent notices and messages get through focus; ordinary ones stay held', (
   const refunded = render({ ...focused, notices: [{ ...urgentNotice, refunded: true }] }, home, now)
   assert.equal(refunded.header, '10 ★ returned to Anna.')
   assert.deepEqual(labels(refunded), ['OK'])
+  // A booking gets through too, after Urgent: a contact took a time after the session.
+  const booked = render({ ...focused, notices: focused.notices.slice(0, 1) }, home, now)
+  assert.equal(booked.hero?.kind, 'check')
+  assert.deepEqual(booked.items[0]?.action, { type: 'ack', noticeId: 'n1' })
 
-  const withoutNotice = { ...focused, notices: [focused.notices[0] as Notice] }
+  // An ordinary notice stays held.
+  const withoutNotice = { ...focused, notices: [{ id: 'n2', kind: 'late_calendar_failed', contact: 'Bob' } as Notice] }
   const message = render(withoutNotice, home, now)
   assert.match(message.header, /^URGENT · Anna · 14:52/)
   const leave = message.menu?.[0]
@@ -663,7 +674,8 @@ test('pasted text is read page by page, before pairing and offline too', () => {
   const booked: Notice = { id: 'n1', kind: 'booked', contact: 'Bob', start: at(15, 40), local: false }
   assert.match(pageAt(0, { ...waiting, notices: [booked] }).header, /^Bob picked 15:40/)
   assert.match(pageAt(0, { ...waiting, inbox: [msg({ urgent: true })] }).header, /^URGENT · Anna/)
-  const focused = { ...waiting, focus: { until: at(15, 25), task: null, note: null }, notices: [booked] }
+  const held: Notice = { id: 'n2', kind: 'late_calendar_failed', contact: 'Bob' }
+  const focused = { ...waiting, focus: { until: at(15, 25), task: null, note: null }, notices: [held] }
   assert.equal(pageAt(0, focused).header, '1/6\nDecisions:\n2 messages waiting')
 })
 

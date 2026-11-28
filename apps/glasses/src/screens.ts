@@ -610,6 +610,11 @@ function resultScreen(nav: Extract<Nav, { screen: 'result' }>): Page {
   }
 }
 
+// The notices that pass the focus hold. Urgent first, because someone paid for it. Then a booking: with the
+// auto-reply on, contacts book times after the session while it runs, and the wearer needs to know.
+const throughFocus = (view: ReadyState) =>
+  view.notices.find((n) => n.kind === 'urgent') ?? view.notices.find((n) => n.kind === 'booked')
+
 // A focus session or a manual busy block: the blocks the wearer can end.
 const inBlock = (state: ReadyState) =>
   state.focus !== null || (state.calendar.status === 'busy' && state.calendar.manual)
@@ -701,7 +706,7 @@ function screen(view: View, nav: Nav, now: number, reading: Reading | null): Sho
   // A task note is read like pasted text: ordinary messages wait, a notice or a paid Urgent gets through.
   const noteOpen = nav.screen === 'note' && !!view.focus?.note
   if ((nav.screen === 'reader' && reading) || noteOpen) {
-    const notice = view.focus === null ? view.notices[0] : view.notices.find((n) => n.kind === 'urgent')
+    const notice = view.focus === null ? view.notices[0] : throughFocus(view)
     if (notice) return noticeScreen(view, notice)
     const urgent = view.inbox.find((m) => m.urgent)
     if (urgent) return messageScreen(view, urgent, nav)
@@ -731,8 +736,8 @@ function screen(view: View, nav: Nav, now: number, reading: Reading | null): Sho
     const message = picked ?? view.inbox[0]
     if (message) return messageScreen(view, message, nav)
   } else if (!pin) {
-    // Someone paid to get through: only they pass the focus hold.
-    const notice = view.notices.find((n) => n.kind === 'urgent')
+    // Someone paid to get through, or a contact booked a call: only these pass the focus hold.
+    const notice = throughFocus(view)
     if (notice) return noticeScreen(view, notice)
     const message = view.inbox.find((m) => m.urgent)
     if (message) return messageScreen(view, message, nav)

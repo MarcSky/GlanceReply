@@ -46,7 +46,7 @@ It takes **over 20 minutes** to get back into deep work after one interruption[^
 | 🤝 You are in a meeting and Anna asks for a call | shows her message on the lens, with replies ready |
 | 👆 You tap twice on the ring | sends from **your own** Telegram: *"Busy till 15:30. Free at:"* **`15:40`** **`16:20`** **`Tomorrow 09:00`** |
 | 📅 Anna taps a time | books it in your Google Calendar and shows *"Anna picked 15:40"* |
-| ⏱️ The meeting runs over | sends *"Running 10 min late. 15:50?"* in one tap and moves the event |
+| ⏱️ The meeting runs over | sends *"Running 10 min late. Moved our call to 15:50."* in one tap and moves the event |
 | 🎯 You need deep work | holds messages for 25 / 50 / 90 min and gives them to you as one batch |
 
 > **Track:** 04 · AI Assistants & Work · also entered for *Best Telegram integration*
@@ -84,7 +84,8 @@ It takes **over 20 minutes** to get back into deep work after one interruption[^
 
 | | |
 |---|---|
-| ⭕ **Focus 25 / 50 / 90** | A ring with minutes left; messages wait as a count; nobody is answered for you |
+| ⭕ **Focus 25 / 50 / 90** | A ring with minutes left; messages wait as a count |
+| 🤖 **Auto-reply in focus** (optional) | Each contact's first message gets "Busy till 15:25" with free times after the session and the Urgent button; a booking shows on the lens at once |
 | ✅ **Tasks by day** | Today, one of the next 6 days, or any day; unfinished ones stay; done ones are deleted, and 🗑 deletes one without doing it |
 | 📝 **Task notes** | Up to 2,000 characters, read on the lens during focus on that task |
 | 📥 **Queue** | Hold for the menu: ★ paid, ? asks for a call, minutes waited |
@@ -120,7 +121,7 @@ It takes **over 20 minutes** to get back into deep work after one interruption[^
 
 ## 🔒 Guarantees
 
-- ✋ **Nothing is sent without Send**, and the sent text is exactly the preview
+- ✋ **Nothing is sent without Send**, and the sent text is exactly the preview; the one exception is the focus auto-reply, which you switch on yourself
 - 🔁 **Times are checked 3 times**: when shown, before sending, when the contact taps; no calendar read, no time offered
 - 1️⃣ **No double sends**, and one offer books at most one event
 - 🙈 **No message text** goes to an AI model or into logs, or is kept longer than needed

@@ -76,6 +76,7 @@ export const DEFAULT_SETTINGS: Settings = {
   breakStart: '',
   breakEnd: '',
   focusEvent: false,
+  focusAutoReply: false,
   urgentPrice: 0,
   easyRead: false,
 }
@@ -246,6 +247,7 @@ export function validateSettings(patch: unknown, current: Settings): Settings | 
       ? next.breakEnd === ''
       : TIME_OF_DAY.test(next.breakStart) && TIME_OF_DAY.test(next.breakEnd) && next.breakStart < next.breakEnd) &&
     typeof next.focusEvent === 'boolean' &&
+    typeof next.focusAutoReply === 'boolean' &&
     URGENT_PRICES.includes(next.urgentPrice) &&
     typeof next.easyRead === 'boolean'
   return valid ? next : null
@@ -440,6 +442,12 @@ export function createService(deps: Deps) {
         )
         .map((row) => row.chat_id),
     )
+
+  // The Stars a reply asks for its Urgent button, or null: only during a busy block, one open pass per chat.
+  const urgentPriceFor = (user: UserRow, ctx: CalendarContext, chatId: number) => {
+    const price = settingsOf(user).urgentPrice
+    return price > 0 && ctx.calendar.status === 'busy' && !hasOpenPass(user.id, chatId, ctx.now) ? price : null
+  }
 
   const findPass = (id: string) => db.get<UrgentRow>('SELECT * FROM urgent WHERE id = ?', id)
 
@@ -819,6 +827,82 @@ export function createService(deps: Deps) {
     busyCache.delete(user.id)
   }
 
+  // Sends a reply already claimed as 'sending', with its time buttons and Urgent button.
+  async function deliver(user: UserRow, reply: ReplyRow, now: number): Promise<SendResult> {
+    const settings = settingsOf(user)
+    const slots = parseSlots(reply.slots)
+    const buttons = [
+      ...(reply.option === 'offer' ? slotButtons(reply.id, slots, now, settings.timeZone) : []),
+      ...(reply.urgent ? await createUrgentPass(user, reply, reply.urgent, now) : []),
+    ]
+    let outcome: Awaited<ReturnType<Telegram['send']>>
+    try {
+      outcome = await telegram.send(reply.connection_id, reply.chat_id, reply.text, buttons)
+    } catch (e) {
+      db.run("UPDATE replies SET state = 'unknown' WHERE id = ?", reply.id)
+      log('send_unknown', { user: user.id, error: describeError(e) })
+      return { result: 'unknown' }
+    }
+    if (!outcome.ok) {
+      db.run("UPDATE replies SET state = 'failed' WHERE id = ?", reply.id)
+      db.run("DELETE FROM urgent WHERE reply_id = ? AND state = 'offered'", reply.id)
+      log('send_failed', { user: user.id })
+      return { result: 'failed' }
+    }
+    const sentId = outcome.id
+    db.tx(() => {
+      db.run("UPDATE replies SET state = 'sent', tg_id = ?, sent = ? WHERE id = ?", sentId, now, reply.id)
+      if (reply.message_id !== null)
+        db.run("UPDATE messages SET status = 'answered', text = NULL WHERE id = ?", reply.message_id)
+      // A reply that promises a later answer leaves a follow-up, one per chat. A real answer settles it.
+      if (reply.option === 'after' || reply.option === 'later_reply')
+        db.run(
+          'INSERT INTO followups (user_id, chat_id, contact, created) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, chat_id) DO UPDATE SET contact = excluded.contact, created = excluded.created',
+          user.id,
+          reply.chat_id,
+          reply.contact,
+          now,
+        )
+      else if (reply.option !== 'busy' && reply.option !== 'late')
+        db.run('DELETE FROM followups WHERE user_id = ? AND chat_id = ?', user.id, reply.chat_id)
+    })
+    const target = slots[0]
+    if (reply.option === 'late' && target !== undefined) await moveBooking(user, reply, target)
+    log('sent', { user: user.id, option: reply.option })
+    return { result: 'sent' }
+  }
+
+  // The wearer turned this on in the Mini App: during focus a contact hears at once when the wearer is free,
+  // with times to book after the session that are free in the calendar, and the Urgent button when it has a price.
+  // One reply per chat per session. It is not linked to the message, so the message still waits for the wearer.
+  async function autoReplyInFocus(connection: ConnectionRow, to: Recipient) {
+    const user = userById(connection.user_id)
+    // Checked before the calendar read, so a message outside focus costs no Google request.
+    if (!user || !connection.can_reply || !settingsOf(user).focusAutoReply || !focusOf(user.id, deps.now())) return
+    const ctx = await calendarContext(user, true)
+    // Checked again after the read and claimed with no await in between, so two messages that arrive together
+    // get one reply, and a session ended meanwhile gets none. A failed send does not count: the next message retries.
+    const focus = focusOf(user.id, ctx.now)
+    const answered =
+      !focus ||
+      !!db.get(
+        "SELECT 1 FROM replies WHERE user_id = ? AND chat_id = ? AND state NOT IN ('previewed', 'discarded', 'failed') AND created >= ?",
+        user.id,
+        to.chat_id,
+        focus.start ?? 0,
+      )
+    if (answered) return
+    // An unreadable calendar gives no time, as everywhere else.
+    const option: OptionId = ctx.slots.length ? 'offer' : ctx.calendar.status === 'busy' ? 'after' : 'busy'
+    const text = replyText(ctx, option)
+    if (!text) return
+    const urgent = urgentPriceFor(user, ctx, to.chat_id)
+    const reply = insertReply(user, option, to, text, option === 'offer' ? ctx.slots : [], null, null, urgent)
+    db.run("UPDATE replies SET state = 'sending' WHERE id = ?", reply.id)
+    log('auto_reply', { user: user.id, option })
+    await deliver(user, reply, ctx.now)
+  }
+
   async function moveBooking(user: UserRow, reply: ReplyRow, start: number) {
     const booking = bookingById(reply.booking_id)
     try {
@@ -858,7 +942,7 @@ export function createService(deps: Deps) {
     log('connection', { user: connection.user.id, active: connection.is_enabled, can_reply: !!canReply })
   }
 
-  function receiveMessage(message: TgMessage) {
+  async function receiveMessage(message: TgMessage) {
     const connection = db.get<ConnectionRow>(
       'SELECT * FROM connections WHERE id = ? AND active = 1',
       message.business_connection_id ?? '',
@@ -876,7 +960,7 @@ export function createService(deps: Deps) {
       return
     }
     const name = [from.first_name, from.last_name].filter(Boolean).join(' ') || 'Unknown'
-    db.run(
+    const added = db.run(
       "INSERT OR IGNORE INTO messages (user_id, connection_id, chat_id, tg_id, contact_id, contact, text, received, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')",
       connection.user_id,
       connection.id,
@@ -888,6 +972,14 @@ export function createService(deps: Deps) {
       deps.now(),
     )
     log('message_in', { user: connection.user_id })
+    // A repeated update for the same message is ignored, so it never answers twice.
+    if (added.changes === 1)
+      await autoReplyInFocus(connection, {
+        connection_id: connection.id,
+        chat_id: message.chat.id,
+        contact_id: from.id,
+        contact: name,
+      })
   }
 
   function applyEdit(message: TgMessage) {
@@ -1201,14 +1293,7 @@ export function createService(deps: Deps) {
       const ctx = await calendarContext(user, true)
       const text = replyText(ctx, option)
       if (!text || (option === 'offer' && !ctx.slots.length)) throw httpError(409, 'option_unavailable')
-      const price = settingsOf(user).urgentPrice
-      const urgent =
-        price > 0 &&
-        ctx.calendar.status === 'busy' &&
-        !isPractice(message) &&
-        !hasOpenPass(user.id, message.chat_id, ctx.now)
-          ? price
-          : null
+      const urgent = isPractice(message) ? null : urgentPriceFor(user, ctx, message.chat_id)
       const slots = option === 'offer' ? ctx.slots : []
       const reply = insertReply(user, option, message, text, slots, message.id, null, urgent)
       return toPreview(reply, ctx)
@@ -1256,47 +1341,7 @@ export function createService(deps: Deps) {
           return changed
         }
       }
-      const settings = settingsOf(user)
-      const slots = parseSlots(reply.slots)
-      const buttons = [
-        ...(reply.option === 'offer' ? slotButtons(reply.id, slots, now, settings.timeZone) : []),
-        ...(reply.urgent ? await createUrgentPass(user, reply, reply.urgent, now) : []),
-      ]
-      let outcome: Awaited<ReturnType<Telegram['send']>>
-      try {
-        outcome = await telegram.send(reply.connection_id, reply.chat_id, reply.text, buttons)
-      } catch (e) {
-        db.run("UPDATE replies SET state = 'unknown' WHERE id = ?", reply.id)
-        log('send_unknown', { user: user.id, error: describeError(e) })
-        return { result: 'unknown' }
-      }
-      if (!outcome.ok) {
-        db.run("UPDATE replies SET state = 'failed' WHERE id = ?", reply.id)
-        db.run("DELETE FROM urgent WHERE reply_id = ? AND state = 'offered'", reply.id)
-        log('send_failed', { user: user.id })
-        return { result: 'failed' }
-      }
-      const sentId = outcome.id
-      db.tx(() => {
-        db.run("UPDATE replies SET state = 'sent', tg_id = ?, sent = ? WHERE id = ?", sentId, now, reply.id)
-        if (reply.message_id !== null)
-          db.run("UPDATE messages SET status = 'answered', text = NULL WHERE id = ?", reply.message_id)
-        // A reply that promises a later answer leaves a follow-up, one per chat. A real answer settles it.
-        if (reply.option === 'after' || reply.option === 'later_reply')
-          db.run(
-            'INSERT INTO followups (user_id, chat_id, contact, created) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, chat_id) DO UPDATE SET contact = excluded.contact, created = excluded.created',
-            user.id,
-            reply.chat_id,
-            reply.contact,
-            now,
-          )
-        else if (reply.option !== 'busy' && reply.option !== 'late')
-          db.run('DELETE FROM followups WHERE user_id = ? AND chat_id = ?', user.id, reply.chat_id)
-      })
-      const target = slots[0]
-      if (reply.option === 'late' && target !== undefined) await moveBooking(user, reply, target)
-      log('sent', { user: user.id, option: reply.option })
-      return { result: 'sent' }
+      return deliver(user, reply, now)
     },
 
     // During a busy block "Later" means "after it": the message comes back when the block ends.
@@ -1405,7 +1450,7 @@ export function createService(deps: Deps) {
       if (payment) return applyPayment(payment)
       if (update.message) await greet(update.message)
       if (update.business_connection) applyConnection(update.business_connection)
-      if (update.business_message) receiveMessage(update.business_message)
+      if (update.business_message) await receiveMessage(update.business_message)
       if (update.edited_business_message) applyEdit(update.edited_business_message)
       if (update.deleted_business_messages) applyDeletion(update.deleted_business_messages)
       if (update.callback_query?.data?.startsWith('s:')) await handleSlotPress(update.callback_query)

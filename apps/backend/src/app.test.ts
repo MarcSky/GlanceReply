@@ -660,7 +660,7 @@ test('running late tells the contact and moves the booking; a busy shift propose
   h.tgf.mode = 'ok'
 
   const late = await h.preview(token, { bookingId: booking?.id })
-  assert.equal(late.text, 'Running 10 min late. 15:50 (GMT+4)?')
+  assert.equal(late.text, 'Running 10 min late. Moved our call to 15:50 (GMT+4).')
   assert.deepEqual(late.slots, [])
   assert.deepEqual(await h.send(token, late.id), { result: 'sent' })
   assert.equal(h.tgf.sent.at(-1)?.text, late.text)
@@ -670,7 +670,7 @@ test('running late tells the contact and moves the booking; a busy shift propose
 
   h.calf.busy.push({ start: at(16, 5), end: at(17) })
   const moved = await h.preview(token, { bookingId: booking?.id })
-  assert.equal(moved.text, 'Running late. Can we move to 17:10 (GMT+4)?')
+  assert.equal(moved.text, 'Running late. Moved our call to 17:10 (GMT+4).')
   h.calf.fail = true
   assert.deepEqual(await h.send(token, moved.id), { result: 'blocked', reason: 'calendar_changed' })
 })
@@ -750,7 +750,7 @@ test('without a calendar, manual busy offers times, books locally, runs late and
   assert.deepEqual(pc.slots, ['16:20', '17:00', 'Tomorrow 09:00'])
 
   const late = await h.preview(token, { bookingId: state.bookings[0]?.id })
-  assert.equal(late.text, 'Running 10 min late. 15:50 (GMT+4)?')
+  assert.equal(late.text, 'Running 10 min late. Moved our call to 15:50 (GMT+4).')
   assert.deepEqual(await h.send(token, late.id), { result: 'sent' })
   assert.equal((await h.ready(token)).bookings[0]?.start, at(15, 50))
 
@@ -995,6 +995,106 @@ test('focus can be put into the calendar, is cut short when ended early, and a f
   // The calendar still holds the whole block, so the wearer stays busy, and the notice says why.
   assert.equal(s.focus, null)
   assert.deepEqual(plain(s.calendar), { status: 'busy', until: at(16, 10), next: null, manual: false })
+})
+
+test('during focus, an auto-reply offers free times after the session, once per contact, and a booking shows', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  h.clock.now = at(15, 31)
+  // Right after focus, but too close to fit a call with its gap: the offer must skip it.
+  h.calf.busy = [{ start: at(16, 10), end: at(16, 40) }]
+  await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true } })
+  await h.incoming(1, 'hi', BOB, 'Bob')
+  assert.equal(h.tgf.sent.length, 0, 'off by default')
+
+  const patch = { focusAutoReply: true, urgentPrice: 10 }
+  assert.equal((await h.req('PATCH', '/settings', { tma: h.tma(), body: patch })).status, 200)
+  await h.incoming(2, 'can we talk?')
+  await h.incoming(3, 'today?')
+  assert.equal(h.tgf.sent.length, 1, 'one reply per contact per session')
+  const auto = h.tgf.sent[0]
+  assert.equal(auto?.chat, ANNA)
+  assert.equal(auto?.text, 'Busy till 15:56 (GMT+4). Free for a call at:')
+  assert.deepEqual(
+    auto?.buttons.map((b) => b.text),
+    ['16:50', '17:30', 'Tomorrow 09:00', 'Urgent · 10 ⭐'],
+  )
+  // The messages still wait for the wearer.
+  assert.equal((await h.ready(token)).inbox.length, 3)
+
+  await h.incoming(4, 'hello again', BOB, 'Bob')
+  assert.equal(h.tgf.sent.length, 2)
+
+  const first = auto?.buttons[0]
+  const replyId = (first && 'data' in first ? first.data : '').split(':')[1] as string
+  await h.press(replyId, 0, auto?.id as number)
+  const s = await h.ready(token)
+  assert.ok(s.notices.some((n) => n.kind === 'booked' && n.contact === 'Anna' && n.start === at(16, 50)))
+  assert.ok(s.focus)
+
+  await h.req('DELETE', '/busy', { token })
+  await h.incoming(5, 'thanks', BOB, 'Bob')
+  assert.equal(h.tgf.sent.length, 2, 'nothing outside focus')
+})
+
+test('the focus auto-reply holds its rules at the edges', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  h.calf.busy = []
+  h.clock.now = at(15, 31)
+  await h.req('PATCH', '/settings', { tma: h.tma(), body: { focusAutoReply: true } })
+  await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true } })
+
+  // Two messages at once, while the calendar is being read: one reply.
+  h.calf.delay = 20
+  await Promise.all([h.incoming(1, 'a'), h.incoming(2, 'b')])
+  h.calf.delay = 0
+  assert.equal(h.tgf.sent.length, 1)
+  assert.equal(h.tgf.sent[0]?.text, 'Busy till 15:56 (GMT+4). Free for a call at:')
+  assert.equal(h.tgf.sent[0]?.buttons.length, 3, 'no Urgent button without a price')
+
+  // A failed send is not a reply: a repeated update does not retry it, the next message does.
+  h.tgf.mode = 'fail'
+  await h.incoming(3, 'x', BOB, 'Bob')
+  h.tgf.mode = 'ok'
+  await h.incoming(3, 'x', BOB, 'Bob')
+  assert.equal(h.tgf.sent.length, 1)
+  await h.incoming(4, 'y', BOB, 'Bob')
+  assert.equal(h.tgf.sent.length, 2)
+
+  // An unreadable calendar gives no time and no Urgent button.
+  await h.req('PATCH', '/settings', { tma: h.tma(), body: { urgentPrice: 10 } })
+  h.calf.fail = true
+  await h.incoming(5, 'z', 400, 'Cleo')
+  h.calf.fail = false
+  assert.deepEqual([h.tgf.sent[2]?.text, h.tgf.sent[2]?.buttons], ["Can't talk right now.", []])
+
+  // No time fits in the next days: the reply promises an answer, and the follow-up says so.
+  h.calf.busy = [{ start: at(15), end: at(23, 0, 28) }]
+  await h.incoming(6, 'w', 500, 'Dan')
+  assert.match(h.tgf.sent[3]?.text ?? '', /^Busy till .+\. Will reply after\.$/)
+  assert.ok((await h.ready(token)).followUps.some((f) => f.contact === 'Dan'))
+
+  // Without the right to reply, nothing goes out.
+  await h.connection({ reply: false })
+  await h.incoming(7, 'v', 600, 'Eve')
+  assert.equal(h.tgf.sent.length, 4)
+})
+
+test('the focus auto-reply offers times without a calendar, and the booking is kept locally', async (t) => {
+  const h = await setup(t)
+  const token = await h.pair(TZ)
+  await h.connection()
+  h.clock.now = at(15, 31)
+  await h.req('PATCH', '/settings', { tma: h.tma(), body: { focusAutoReply: true } })
+  await h.req('POST', '/busy', { token, body: { minutes: 25, focus: true } })
+  await h.incoming(1, 'call?')
+  const auto = h.tgf.sent[0]
+  assert.equal(auto?.buttons[0]?.text, '16:10')
+  const first = auto?.buttons[0]
+  await h.press((first && 'data' in first ? first.data : '').split(':')[1] as string, 0, auto?.id as number)
+  const s = await h.ready(token)
+  assert.ok(s.notices.some((n) => n.kind === 'booked' && n.local))
 })
 
 test('the Mini App gets a week of focus: minutes, sessions and the messages it held back', async (t) => {
@@ -1275,6 +1375,7 @@ test('settings change the offered slots; invalid settings are refused', async (t
     { breakStart: '13:00' },
     { breakStart: '14:00', breakEnd: '13:00' },
     { focusEvent: 'yes' },
+    { focusAutoReply: 1 },
   ]) {
     const r = await h.req('PATCH', '/settings', { tma: h.tma(), body: bad })
     assert.equal(r.status, 400)
