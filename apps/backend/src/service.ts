@@ -932,7 +932,17 @@ export function createService(deps: Deps) {
   async function endManualBlock(user: UserRow, now: number) {
     const row = db.get<ManualRow>('SELECT * FROM manual_busy WHERE user_id = ? AND end_at > ?', user.id, now)
     // The row is ended, not deleted: the summary still has to tell a focus session from a meeting.
-    if (row) db.run('UPDATE manual_busy SET end_at = ? WHERE user_id = ?', now, user.id)
+    if (row) {
+      db.run('UPDATE manual_busy SET end_at = ? WHERE user_id = ?', now, user.id)
+      // An offered Urgent pass keeps its chat from getting another until the block ends. A block ended early
+      // must end its passes too, or the next block offers that chat no Urgent button.
+      db.run(
+        "UPDATE urgent SET block_end = ? WHERE user_id = ? AND state = 'offered' AND block_end > ?",
+        now,
+        user.id,
+        now,
+      )
+    }
     // Also for a session that ran out unseen: a new block is about to replace its row.
     countFocus(user, now)
     if (!row?.event_id) return
@@ -1143,24 +1153,33 @@ export function createService(deps: Deps) {
     })
   }
 
+  // Why a slot tap is not taken, or null. Telegram shows the tapper only an empty toast, so the log keeps the reason.
+  function slotPressRefusal(
+    query: CallbackQuery,
+    reply: ReplyRow | undefined,
+    user: UserRow | undefined,
+    index: number,
+  ) {
+    const pressed = query.message
+    if (!reply || !user) return 'no_reply'
+    if (reply.option !== 'offer' || reply.tg_id === null) return 'not_sent_offer'
+    if (!pressed || pressed.chat.id !== reply.chat_id || pressed.message_id !== reply.tg_id) return 'other_message'
+    if (query.from.id === reply.user_id) return 'wearer'
+    if (query.from.id !== reply.contact_id) return 'other_user'
+    if (!Number.isInteger(index)) return 'bad_index'
+    return null
+  }
+
   async function handleSlotPress(query: CallbackQuery) {
     const [, replyId = '', indexText = ''] = (query.data ?? '').split(':')
     const index = Number(indexText)
     const reply = db.get<ReplyRow>('SELECT * FROM replies WHERE id = ?', replyId)
-    const pressed = query.message
     const user = reply && userById(reply.user_id)
-    if (
-      !reply ||
-      !user ||
-      reply.option !== 'offer' ||
-      reply.tg_id === null ||
-      !pressed ||
-      pressed.chat.id !== reply.chat_id ||
-      pressed.message_id !== reply.tg_id ||
-      query.from.id !== reply.contact_id ||
-      !Number.isInteger(index)
-    )
-      return telegram.answer(query.id, '')
+    const refused = slotPressRefusal(query, reply, user, index)
+    log('slot_press', { user: reply?.user_id ?? null, refused })
+    // Business chats show the buttons to the wearer as well, so their tap gets a reason instead of silence.
+    if (refused === 'wearer') return telegram.answer(query.id, TEXT.ackWearer)
+    if (refused || !reply || !user || reply.tg_id === null) return telegram.answer(query.id, '')
     const messageId = reply.tg_id
     const settings = settingsOf(user)
     if (reply.state === 'booked' || db.get('SELECT 1 FROM bookings WHERE reply_id = ?', reply.id))

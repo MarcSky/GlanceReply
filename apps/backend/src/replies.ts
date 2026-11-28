@@ -34,6 +34,7 @@ export const TEXT = {
   expired: 'This offer has expired.',
   ackBooked: 'Booked',
   ackAlready: 'Already booked',
+  ackWearer: 'Only the contact can pick a time.',
   ackError: "Couldn't book, try again",
   event: (c: string) => `Call: ${c}`,
   // Generic on purpose: a task name could show private details in a shared calendar.

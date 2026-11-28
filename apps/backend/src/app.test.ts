@@ -544,8 +544,16 @@ test('a contact tap books exactly one event, removes the buttons and tells the w
   await h.send(token, p.id)
   const msg = h.tgf.sent[0]?.id as number
 
+  const refusal = () => JSON.parse(h.logs.findLast((l) => l.includes('"slot_press"')) ?? '{}').refused
   await h.press(p.id, 0, msg, 999)
   assert.equal(h.calf.events.size, 0)
+  assert.equal(refusal(), 'other_user')
+  await h.press(p.id, 0, msg + 1)
+  assert.equal(refusal(), 'other_message')
+  await h.press(p.id, 0, msg, WEARER)
+  assert.equal(h.calf.events.size, 0)
+  assert.equal(refusal(), 'wearer')
+  assert.equal(h.tgf.answers.at(-1), 'Only the contact can pick a time.')
 
   await h.press(p.id, 0, msg)
   assert.deepEqual([...h.calf.events.values()], [{ start: at(15, 40), end: at(16, 10) }])
@@ -1093,6 +1101,26 @@ test('during focus, an auto-reply offers free times after the session, once per 
   await h.req('DELETE', '/busy', { token })
   await h.incoming(5, 'thanks', BOB, 'Bob')
   assert.equal(h.tgf.sent.length, 2, 'nothing outside focus')
+})
+
+test('a block ended early closes its Urgent offers, so the next block offers Urgent again', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  h.clock.now = at(15, 31)
+  h.calf.busy = []
+  await h.req('PATCH', '/settings', { tma: h.tma(), body: { focusAutoReply: true, urgentPrice: 10 } })
+  const urgent = () => h.tgf.sent.at(-1)?.buttons.some((b) => b.text === 'Urgent · 10 ⭐')
+
+  await h.req('POST', '/busy', { token, body: { minutes: 50, focus: true } })
+  await h.incoming(1, 'hi')
+  assert.ok(urgent())
+  await h.req('DELETE', '/busy', { token })
+
+  h.clock.now = at(15, 40)
+  await h.req('POST', '/busy', { token, body: { minutes: 50, focus: true } })
+  await h.incoming(2, 'hi again')
+  assert.equal(h.tgf.sent.length, 2)
+  assert.ok(urgent())
 })
 
 test('the focus auto-reply holds its rules at the edges', async (t) => {
