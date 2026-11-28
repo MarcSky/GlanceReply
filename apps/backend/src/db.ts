@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS replies (
 );
 CREATE INDEX IF NOT EXISTS replies_user ON replies(user_id, state, sent);
 CREATE INDEX IF NOT EXISTS replies_message ON replies(message_id);
+CREATE INDEX IF NOT EXISTS replies_booking ON replies(booking_id);
 CREATE TABLE IF NOT EXISTS bookings (
   id TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL,

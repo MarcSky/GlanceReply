@@ -92,6 +92,12 @@ export function createHttp(svc: Service, options: HttpOptions) {
     ['POST', /^\/previews$/, async ({ req, body }) => ok(await svc.preview(bearerToken(req), await body()))],
     [
       'POST',
+      /^\/previews\/batch$/,
+      async ({ req, body }) => ok(await svc.previewBatch(bearerToken(req), await body())),
+    ],
+    ['POST', /^\/previews\/send$/, async ({ req, body }) => ok(await svc.sendBatch(bearerToken(req), await body()))],
+    [
+      'POST',
       /^\/previews\/([\w-]{1,40})\/send$/,
       async ({ req, params, body }) =>
         ok(await svc.send(bearerToken(req), params[0] ?? '', field(await body(), 'key'))),

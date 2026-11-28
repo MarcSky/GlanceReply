@@ -1,5 +1,14 @@
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
-import type { BusyRequest, ErrorBody, PairStart, Preview, SendResult, State } from '@glancereply/contract'
+import type {
+  BusyRequest,
+  ErrorBody,
+  PairStart,
+  Preview,
+  PreviewBatchRequest,
+  SendBatchRequest,
+  SendResult,
+  State,
+} from '@glancereply/contract'
 import { createDriver } from './driver.ts'
 import { TEXT } from './i18n.ts'
 import './kit.css'
@@ -90,12 +99,12 @@ function go(next: Nav) {
 const sendKey = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, timeout = 15_000): Promise<T> {
   const response = await fetch(API + path, {
     method,
     headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(timeout),
   })
   const json = (await response.json().catch(() => ({}))) as T & Partial<ErrorBody>
   if (!response.ok) throw new ApiError(response.status, json.error ?? 'internal')
@@ -152,6 +161,32 @@ async function sendPreview(previewId: string) {
     })
 }
 
+// One offer for all of them, from one calendar read. Messages that can no longer be offered are left out.
+const offerTo = (messageIds: number[]) =>
+  call<Preview[]>('POST', '/previews/batch', { messageIds } satisfies PreviewBatchRequest)
+
+// Sends the batch. When the calendar changed under it, the changed previews come back to check again, because
+// nothing is sent that the wearer has not seen.
+async function sendAll(ids: string[]) {
+  let results: SendResult[]
+  try {
+    // Telegram takes the messages one by one, so a full batch can outlast the usual 15 s.
+    const body: SendBatchRequest = { ids, key: sendKey() }
+    results = await call<SendResult[]>('POST', '/previews/send', body, 30_000)
+  } catch (e) {
+    if (e instanceof ApiError && e.status < 500) throw e
+    results = ids.map(() => ({ result: 'unknown' }))
+  }
+  const changed = results.flatMap((r) => (r.result === 'changed' ? [r.preview] : []))
+  if (changed.length) return go({ screen: 'batch', previews: changed, updated: true })
+  const count = (kind: SendResult['result']) => results.filter((r) => r.result === kind).length
+  go({
+    screen: 'result',
+    preview: null,
+    outcome: { kind: 'batch', sent: count('sent'), unknown: count('unknown'), total: ids.length },
+  })
+}
+
 async function act(action: Action | undefined) {
   if (!action || busy) return
   if (action.type === 'exit') {
@@ -182,6 +217,8 @@ async function act(action: Action | undefined) {
     if (action.type === 'late')
       go({ screen: 'preview', preview: await call<Preview>('POST', '/previews', { bookingId: action.bookingId }) })
     if (action.type === 'send') await sendPreview(action.previewId)
+    if (action.type === 'offerAll') go({ screen: 'batch', previews: await offerTo(action.messageIds) })
+    if (action.type === 'sendAll') await sendAll(action.previewIds)
     if (action.type === 'skip') await call('POST', `/messages/${action.messageId}/skip`)
     if (action.type === 'ack') await call('DELETE', `/notices/${action.noticeId}`)
     if (action.type === 'refund') await call('POST', `/urgent/${action.passId}/refund`)

@@ -18,7 +18,7 @@ export const TEXT = {
   pair: (code: string, bot: string) =>
     `Pair GlanceReply\nCode: ${code}\nOpen ${bot} in Telegram, tap Open,\nand enter this code.`,
   waitingPair: 'Waiting for the code...',
-  // The one list item of a block that leaves nothing to do. A tap on it asks before ending the block.
+  // The last list item during a block. A tap on it asks before ending the block.
   inFocus: 'In focus · Tap to end',
   inBusy: 'Busy · Tap to end',
   endFocusAsk: 'End focus now?',
@@ -29,6 +29,11 @@ export const TEXT = {
   back: 'Back',
   ok: 'OK',
   send: 'Send',
+  sendAll: (n: number) => `Send to ${n}`,
+  offerAll: (n: number) => `Offer times to all (${n})`,
+  toAll: (names: string, more: number) => `To ${names}${more > 0 ? ` +${more}` : ''}:`,
+  sentAll: (n: number) => `Sent to all ${n}`,
+  sentSome: (sent: number, total: number) => `Sent to ${sent} of ${total}.`,
   retry: 'Retry',
   laterAt: (t: string) => `Later · back at ${t}`,
   skip: 'Skip',
@@ -89,6 +94,7 @@ export const TEXT = {
     option_unavailable: 'Your calendar changed. Pick again.',
     no_slot: 'No free time to move this call to.',
     not_found: 'This booking no longer exists.',
+    moved: 'This call was already moved once.',
     refund_failed: 'Refund failed. Try again later.',
     offline: "Can't reach the server.",
   } as Record<string, string>,

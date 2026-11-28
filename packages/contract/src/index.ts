@@ -76,7 +76,8 @@ export type InboxMessage = {
   urgent: boolean
 }
 
-export type Booking = { id: string; contact: string; start: number; end: number }
+// `moved`: the wearer already ran late on this call once; it is not moved again.
+export type Booking = { id: string; contact: string; start: number; end: number; moved: boolean }
 
 export type Notice =
   | { id: string; kind: 'booked'; contact: string; start: number; local: boolean }
@@ -127,6 +128,10 @@ export type PairStart = { token: string; code: string; expires: number }
 export type PairConfirm = { code: string }
 
 export type PreviewRequest = { messageId: number; option: OptionId } | { bookingId: string }
+// One offer for several waiting messages (POST /previews/batch, answered with Preview[]).
+export type PreviewBatchRequest = { messageIds: number[] }
+// Sends several previews (POST /previews/send, answered with one SendResult per id, in order).
+export type SendBatchRequest = { ids: string[]; key: string }
 
 export type Preview = {
   id: string
@@ -193,6 +198,7 @@ export type ErrorCode =
   | 'unauthorized'
   | 'forbidden'
   | 'pairing_expired'
+  | 'moved'
   | 'bad_code'
   | 'locked'
   | 'not_found'

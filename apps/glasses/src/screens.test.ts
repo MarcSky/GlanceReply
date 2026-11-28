@@ -10,6 +10,7 @@ import {
   ITEM_MAX,
   LINE_CHARS,
   MENU_MAX,
+  type Nav,
   READING_MAX,
   type Reading,
   render,
@@ -98,12 +99,15 @@ test('meeting screen for free, unconnected and unavailable calendars and Telegra
   assert.match(render({ ...base, telegram: 'not_connected' }, home, now).header, /Telegram not connected/)
 })
 
-test('running late appears only with an upcoming booking', () => {
-  const booked = { ...base, bookings: [{ id: 'b1', contact: 'Anna', start: at(15, 40), end: at(16, 10) }] }
+test('running late appears only close to an upcoming booking, and only until it is moved once', () => {
+  const call = { id: 'b1', contact: 'Anna', start: at(15, 20), end: at(15, 50), moved: false }
+  const booked = { ...base, bookings: [call] }
   const p = render(booked, home, now)
-  assert.deepEqual(labels(p), ['Running late +10 · Anna 15:40', 'Focus'])
+  assert.deepEqual(labels(p), ['Running late +10 · Anna 15:20', 'Focus'])
   assert.deepEqual(p.items[0]?.action, { type: 'late', bookingId: 'b1' })
-  assert.deepEqual(labels(render(booked, home, at(15, 45))), ['Focus'])
+  assert.deepEqual(labels(render(booked, home, at(15, 25))), ['Focus'])
+  assert.deepEqual(labels(render({ ...base, bookings: [{ ...call, start: at(15, 40) }] }, home, now)), ['Focus'])
+  assert.deepEqual(labels(render({ ...base, bookings: [{ ...call, moved: true }] }, home, now)), ['Focus'])
 })
 
 test('a message shows sender, time, text, reply options and two ways out', () => {
@@ -113,9 +117,16 @@ test('a message shows sender, time, text, reply options and two ways out', () =>
     now,
   )
   assert.equal(p.header, 'Anna · 14:52 (+1 waiting)\nHi! Can we have a quick call today?')
-  assert.deepEqual(labels(p), ['Offer 15:40 +2', 'Reply after 15:30', "Can't talk now", 'Later · back at 15:30'])
+  assert.deepEqual(labels(p), [
+    'Offer 15:40 +2',
+    'Reply after 15:30',
+    "Can't talk now",
+    'Offer times to all (2)',
+    'Later · back at 15:30',
+  ])
   assert.deepEqual(p.items[0]?.action, { type: 'reply', messageId: 1, option: 'offer' })
-  assert.deepEqual(p.items[3]?.action, { type: 'skip', messageId: 1 })
+  assert.deepEqual(p.items[3]?.action, { type: 'offerAll', messageIds: [1, 2] })
+  assert.deepEqual(p.items[4]?.action, { type: 'skip', messageId: 1 })
   // The way back to the meeting screen is in the long-press menu, with Exit.
   assert.deepEqual(menuOf(p), ['Menu', 'Exit'])
   assert.deepEqual(p.menu?.[0]?.action, { type: 'go', nav: { screen: 'home', pin: 'menu', count: 2 } })
@@ -294,7 +305,7 @@ test('the note of the task in focus is read page by page, and only Urgent interr
     calendar: { status: 'busy' as const, until: at(15, 25), next: null, manual: true },
     inbox: [msg()],
   }
-  assert.deepEqual(labels(render(focused, home, now)), ['Read note'])
+  assert.deepEqual(labels(render(focused, home, now)), ['Read note', 'In focus · Tap to end'])
   assert.deepEqual(menuOf(render(focused, home, now)), ['End focus now', 'Open queue (1)', 'Exit'])
   const first = render(focused, { screen: 'note', page: 0 }, now)
   assert.equal(first.header, 'Deck · 1/2\nOpen with the numbers.')
@@ -539,7 +550,13 @@ const turnTo = (p: ReturnType<typeof render>, label: string) => {
 test('a long message is read page by page, with the replies on every page', () => {
   const text = Array.from({ length: 40 }, (_, i) => `word${i}`).join(' ')
   const s = { ...base, inbox: [msg({ text }), msg({ id: 2, contact: 'Bob' })] }
-  const replies = ['Offer 15:40 +2', 'Reply after 15:30', "Can't talk now", 'Later · back at 15:30']
+  const replies = [
+    'Offer 15:40 +2',
+    'Reply after 15:30',
+    "Can't talk now",
+    'Offer times to all (2)',
+    'Later · back at 15:30',
+  ]
   const seen: string[] = []
   let nav: Parameters<typeof render>[1] = home
   let p = render(s, nav, now)
@@ -770,7 +787,7 @@ test('a free meeting screen shows the day strip: busy spans, calls booked here, 
   const free = {
     ...base,
     calendar: { status: 'free' as const, next: at(17), day },
-    bookings: [{ id: 'b1', contact: 'Anna', start: at(16), end: at(16, 30) }],
+    bookings: [{ id: 'b1', contact: 'Anna', start: at(16), end: at(16, 30), moved: false }],
   }
   const strip = render(free, home, now).strip
   assert.equal(strip?.from, at(14))
@@ -888,7 +905,8 @@ test('the queue lists waiting messages with a mark and an age, and opens the one
     ],
   }
   const queue = render(s, { screen: 'queue' }, now)
-  assert.deepEqual(labels(queue), ['★ Sam · 8m', 'Anna · 8m', '? Max · 1h', 'Back'])
+  assert.deepEqual(labels(queue), ['Offer times to all (2)', '★ Sam · 8m', 'Anna · 8m', '? Max · 1h', 'Back'])
+  assert.deepEqual(queue.items[0]?.action, { type: 'offerAll', messageIds: [5, 2] })
   const open = turnTo(queue, '? Max · 1h')
   assert.deepEqual({ ...open }, { screen: 'home', pin: 'inbox', count: 3, open: 2 })
   assert.match(render(s, open, now).header, /^Max · 13:40/)
@@ -897,6 +915,57 @@ test('the queue lists waiting messages with a mark and an age, and opens the one
   assert.deepEqual(settle(answered, open), { screen: 'home', pin: 'inbox', count: 3 })
   assert.deepEqual(settle({ ...s, inbox: [] }, { screen: 'queue' }), home)
   assert.equal(settle(s, open), open)
+})
+
+test('one offer goes to every waiting contact who can be offered times, with one Send', () => {
+  const s = {
+    ...base,
+    inbox: [
+      msg(),
+      msg({ id: 2, contact: 'Bob' }),
+      msg({ id: 3, contact: 'Max', options: [] }),
+      msg({ id: 4, practice: true }),
+    ],
+  }
+  const preview = (id: string, messageId: number, contact: string): Preview => ({
+    id,
+    contact,
+    text: 'Busy till 15:30. Free for a call at:',
+    created: now,
+    messageId,
+    bookingId: null,
+    slots: ['15:40', '16:00'],
+    urgent: null,
+  })
+  const batch: Nav = { screen: 'batch', previews: [preview('p1', 1, 'Anna'), preview('p2', 2, 'Bob')] }
+  const p = render(s, batch, now)
+  assert.equal(
+    p.header,
+    'To Anna, Bob:\nBusy till 15:30. Free for a call at:\n[15:40] [16:00]\nTimes will be bookable by tap.',
+  )
+  assert.deepEqual(labels(p), ['Send to 2', 'Back'])
+  assert.deepEqual(p.items[0]?.action, { type: 'sendAll', previewIds: ['p1', 'p2'] })
+  // A contact answered meanwhile drops out; when none is left there is nothing to send.
+  assert.deepEqual(labels(render({ ...s, inbox: [msg()] }, batch, now)), ['Send to 1', 'Back'])
+  assert.deepEqual(labels(render({ ...s, inbox: [] }, batch, now)), ['Back'])
+  // A single offerable contact, or Telegram off, offers no batch.
+  assert.ok(!labels(render({ ...s, inbox: [msg()] }, home, now)).some((l) => l.startsWith('Offer times to all')))
+  assert.ok(!labels(render({ ...s, telegram: 'not_connected' }, home, now)).some((l) => l.startsWith('Offer times')))
+  const result = (sent: number, unknown: number): Nav => ({
+    screen: 'result',
+    preview: null,
+    outcome: { kind: 'batch', sent, unknown, total: 3 },
+  })
+  assert.equal(render(s, result(3, 0), now).header, 'Sent to all 3')
+  assert.equal(render(s, result(1, 1), now).header, `Sent to 1 of 3.\n${TEXT.unknown}`)
+  // Past three names the rest are counted.
+  const many = ['Anna', 'Bob', 'Max', 'Sam', 'Eve'].map((name, i) => preview(`p${i}`, i + 1, name))
+  const crowd = { ...s, inbox: many.map((p) => msg({ id: p.messageId ?? 0, contact: p.contact })) }
+  assert.match(render(crowd, { screen: 'batch', previews: many }, now).header, /^To Anna, Bob, Max \+2:/)
+  // A preview with other times is not sent under this text.
+  const odd = { ...preview('p9', 2, 'Bob'), slots: ['17:00'] }
+  const mixed = render(s, { screen: 'batch', previews: [preview('p1', 1, 'Anna'), odd] }, now)
+  assert.deepEqual(mixed.items[0]?.action, { type: 'sendAll', previewIds: ['p1'] })
 })
 
 test('the end of a session shows what it produced as tiles, leaving zeros out', () => {

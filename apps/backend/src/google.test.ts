@@ -133,3 +133,25 @@ test('built-in holiday and birthday calendars are never offered or queried', asy
     [['me@x'], ['primary']],
   )
 })
+
+test('event times are listed in one request, all-day and malformed items skipped, a partial list refused', async (t) => {
+  let page: unknown
+  const calls = stubFetch(t, (url) => (url.includes('oauth2.googleapis.com/token') ? { body: token } : { body: page }))
+  page = {
+    items: [
+      { id: 'ev1', start: { dateTime: '2026-11-25T10:30:00Z' }, end: { dateTime: '2026-11-25T11:00:00Z' } },
+      { id: 'allday', start: { date: '2026-11-25' }, end: { date: '2026-11-26' } },
+      { id: 'broken', start: { dateTime: 'soon' }, end: { dateTime: '2026-11-25T11:00:00Z' } },
+      { start: { dateTime: '2026-11-25T10:30:00Z' }, end: { dateTime: '2026-11-25T11:00:00Z' } },
+    ],
+  }
+  const cal = googleCalendar(config)
+  const times = await cal.eventTimes('refresh-1', 0, 1)
+  assert.deepEqual([...times], [['ev1', { start: Date.UTC(2026, 10, 25, 10, 30), end: Date.UTC(2026, 10, 25, 11) }]])
+  const list = new URL(calls.at(-1)?.url ?? '')
+  assert.equal(list.pathname, '/calendar/v3/calendars/primary/events')
+  assert.equal(list.searchParams.get('timeMin'), new Date(0).toISOString())
+  // A list cut into pages would make events past the first page look deleted.
+  page = { items: [], nextPageToken: 'more' }
+  await assert.rejects(cal.eventTimes('refresh-1', 0, 1), GoogleError)
+})

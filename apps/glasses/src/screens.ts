@@ -24,6 +24,8 @@ export type Action =
   | { type: 'reply'; messageId: number; option: OptionId }
   | { type: 'skip'; messageId: number }
   | { type: 'send'; previewId: string }
+  | { type: 'offerAll'; messageIds: number[] }
+  | { type: 'sendAll'; previewIds: string[] }
   | { type: 'late'; bookingId: string }
   | { type: 'ack'; noticeId: string }
   | { type: 'refund'; passId: string }
@@ -44,6 +46,8 @@ export type Outcome =
   | { kind: 'unknown' }
   | { kind: 'blocked'; reason: BlockReason }
   | { kind: 'error'; code: string }
+  // Offering times to several contacts at once: how many got the reply, and how many may have.
+  | { kind: 'batch'; sent: number; unknown: number; total: number }
 
 // On the home screen a pin overrides what is shown by default: 'menu' keeps the meeting screen while messages
 // wait, 'inbox' opens the queue during focus. A pin holds while the number of waiting items stays within
@@ -61,6 +65,8 @@ export type Nav =
   // Asking before a focus session or a manual busy block ends.
   | { screen: 'end' }
   | { screen: 'preview'; preview: Preview; updated?: boolean }
+  // One offer for several waiting contacts: the same text and times, sent to each with one Send.
+  | { screen: 'batch'; previews: Preview[]; updated?: boolean }
   | { screen: 'result'; preview: Preview | null; outcome: Outcome }
 
 export type View =
@@ -126,6 +132,12 @@ const BUSY_MINUTES: BusyMinutes[] = [30, 45, 60]
 export const FOCUS_MINUTES: FocusMinutes[] = [25, 50, 90]
 // The ring scrolls one item at a time, so lists stay short.
 const LIST_MAX = 6
+// The backend takes at most this many messages in one batch (BATCH_MAX in service.ts).
+const OFFER_ALL_MAX = 20
+// Contacts named on the batch screen; the rest are counted, so the offer itself stays on the lens.
+const NAMES_MAX = 3
+// "Running late" is offered only this close to a call, and only once per call: earlier it is noise on the home screen.
+const LATE_WINDOW = 30 * MIN
 
 function isPreview(v: unknown): v is Preview {
   if (!v || typeof v !== 'object') return false
@@ -305,7 +317,7 @@ function ring(state: ReadyState, now: number): Art | undefined {
 }
 
 function homeScreen(state: ReadyState, now: number, readItem: Item[]): Page {
-  const upcoming = state.bookings.find((b) => b.start > now)
+  const upcoming = state.bookings.find((b) => b.start > now && b.start - now <= LATE_WINDOW && !b.moved)
   const lateItem: Item[] = upcoming
     ? [
         {
@@ -342,10 +354,10 @@ function homeScreen(state: ReadyState, now: number, readItem: Item[]): Page {
   const queueItem = waiting ? [go(TEXT.openQueue(waiting), queueNav)] : []
   const followItem = state.followUps.length ? [go(TEXT.followUps(state.followUps.length), { screen: 'followups' })] : []
   const menu = [...ending, ...queueItem, ...followItem]
-  const list = [...lateItem, ...primary, ...readItem]
-  // The list is the container that takes ring input, so it is never empty. When a block leaves nothing to do,
-  // its one item asks first: a stray tap must not end focus.
+  // A block can always be ended from the list, not only from the long-press menu. The item asks first, so a
+  // stray tap does not end focus.
   const idle = go(state.focus !== null ? TEXT.inFocus : TEXT.inBusy, { screen: 'end' })
+  const list = [...lateItem, ...primary, ...readItem, ...(ending.length ? [idle] : [])]
   const telegramLine = state.telegram === 'connected' ? null : TEXT.telegram[state.telegram]
   const hero = ring(state, now)
   // Times the wearer offered and nobody took yet stay on the strip as outlines; a booked one becomes a solid bar.
@@ -367,7 +379,7 @@ function homeScreen(state: ReadyState, now: number, readItem: Item[]): Page {
       offered,
       state.followUps.length ? TEXT.promised(state.followUps.map((f) => f.contact).join(', ')) : null,
     ],
-    list.length ? list : ending.length ? [idle] : menu.length ? [menu[0] as Item] : [],
+    list.length ? list : menu.length ? [menu[0] as Item] : [],
     // A notice held back by focus is not in the body's count, so the status bar keeps the number then.
     { menu, waitingInBody: !state.notices.length, ...(hero ? { hero } : { strip }) },
   )
@@ -407,6 +419,17 @@ function focusScreen(state: ReadyState, nav: Extract<Nav, { screen: 'focus' }>, 
   )
 }
 
+// With ten people writing at once, choosing times for each one is too much. Every contact who can be offered
+// times gets the same ones; an offer does not hold its times, so two contacts cannot book the same one.
+function offerAllItem(state: ReadyState): Item[] {
+  if (state.telegram !== 'connected') return []
+  const ids = state.inbox
+    .filter((m) => m.answerable && !m.practice && m.options.some((o) => o.id === 'offer'))
+    .slice(0, OFFER_ALL_MAX)
+    .map((m) => m.id)
+  return ids.length > 1 ? [{ label: TEXT.offerAll(ids.length), action: { type: 'offerAll', messageIds: ids } }] : []
+}
+
 const age = (since: number, now: number) => TEXT.age(Math.floor((now - since) / MIN))
 
 // The waiting messages at a glance: ★ paid to get through, ? asks for a time GlanceReply can offer. The mark
@@ -416,6 +439,7 @@ function queueScreen(state: ReadyState, now: number): Page {
   return page(
     [TEXT.held(state.inbox.length)],
     [
+      ...offerAllItem(state),
       ...state.inbox.map(
         (m): Item =>
           go(
@@ -478,7 +502,9 @@ function messageScreen(state: ReadyState, message: InboxMessage, nav: Nav): Page
           action: { type: 'reply', messageId: message.id, option: option.id },
         }),
       )
-  return page([head, body, blocked], [...more, ...replies, later, ...restart], { menu: [leave] })
+  // Offered on a message that can itself be offered times, so the item never reaches past what is on screen.
+  const all = !blocked && !message.practice && message.options.some((o) => o.id === 'offer') ? offerAllItem(state) : []
+  return page([head, body, blocked], [...more, ...replies, ...all, later, ...restart], { menu: [leave] })
 }
 
 function readerScreen(reading: Reading, waiting: number): Page {
@@ -591,6 +617,36 @@ function previewScreen(state: ReadyState, nav: Extract<Nav, { screen: 'preview' 
   return page([...text.slice(0, 4), bookable, text[4]], items)
 }
 
+function batchScreen(state: ReadyState, nav: Extract<Nav, { screen: 'batch' }>): Page {
+  // A contact whose message was answered, deleted or edited meanwhile drops out; the backend checks it again.
+  const waiting = nav.previews.filter((p) => {
+    const message = state.inbox.find((m) => m.id === p.messageId)
+    return message !== undefined && (message.edited === null || message.edited < p.created)
+  })
+  const first = waiting[0]
+  if (!first) return page([TEXT.gone], [back])
+  // The screen shows one text, so only previews with exactly that text and those times are sent.
+  const live = waiting.filter((p) => p.text === first.text && p.slots.join() === first.slots.join())
+  const urgent = live.find((p) => p.urgent !== null)?.urgent
+  return page(
+    [
+      nav.updated ? TEXT.updated : null,
+      TEXT.toAll(
+        live
+          .slice(0, NAMES_MAX)
+          .map((p) => p.contact)
+          .join(', '),
+        live.length - NAMES_MAX,
+      ),
+      state.easyRead ? easyText(first.text) : first.text,
+      first.slots.map((slot) => `[${slot}]`).join(' '),
+      TEXT.bookable,
+      urgent ? TEXT.urgentOffer(urgent) : null,
+    ],
+    [{ label: TEXT.sendAll(live.length), action: { type: 'sendAll', previewIds: live.map((p) => p.id) } }, back],
+  )
+}
+
 function resultScreen(nav: Extract<Nav, { screen: 'result' }>): Page {
   const outcome = nav.outcome
   switch (outcome.kind) {
@@ -607,6 +663,14 @@ function resultScreen(nav: Extract<Nav, { screen: 'result' }>): Page {
       return page([TEXT.blocked[outcome.reason]], [back])
     case 'error':
       return page([TEXT.errors[outcome.code] ?? TEXT.error], [back])
+    case 'batch':
+      return page(
+        [
+          outcome.sent === outcome.total ? TEXT.sentAll(outcome.total) : TEXT.sentSome(outcome.sent, outcome.total),
+          outcome.unknown ? TEXT.unknown : null,
+        ],
+        [{ label: TEXT.ok, action: { type: 'back' } }],
+      )
   }
 }
 
@@ -714,6 +778,7 @@ function screen(view: View, nav: Nav, now: number, reading: Reading | null): Sho
     if (reading) return readerScreen(reading, view.inbox.length)
   }
   if (nav.screen === 'preview') return previewScreen(view, nav, now)
+  if (nav.screen === 'batch') return batchScreen(view, nav)
   if (nav.screen === 'result') return resultScreen(nav)
   if (nav.screen === 'focus' && view.focus === null) return focusScreen(view, nav, now)
   if (nav.screen === 'followups' && view.followUps.length) return followUpScreen(view)

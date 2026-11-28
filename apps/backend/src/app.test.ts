@@ -106,6 +106,9 @@ async function setup(t: TestContext, miniappDir: string | null = null, cacheMs =
   const calf = {
     busy: [] as Interval[],
     lists: 0,
+    // Free/busy reads and event lists, to check that a batch or a sync costs one request.
+    reads: 0,
+    eventLists: 0,
     fail: false,
     // Milliseconds a free/busy read takes, to let two requests overlap as they do against Google.
     delay: 0,
@@ -125,6 +128,7 @@ async function setup(t: TestContext, miniappDir: string | null = null, cacheMs =
       return [{ id: 'me@test', name: 'Me', primary: true, timeZone: TZ }]
     },
     busy: async () => {
+      calf.reads++
       if (calf.fail) throw new Error('calendar down')
       // Read at the start of the request; an event created while it is in flight is not in the answer.
       const answer = [...calf.busy, ...calf.events.values()]
@@ -140,6 +144,10 @@ async function setup(t: TestContext, miniappDir: string | null = null, cacheMs =
     move: async (_r, id, start, end) => {
       if (calf.fail) throw new Error('calendar down')
       calf.events.set(id, { start, end })
+    },
+    eventTimes: async () => {
+      calf.eventLists++
+      return new Map(calf.events)
     },
     revoke: async (r) => {
       calf.revoked.push(r)
@@ -179,7 +187,7 @@ async function setup(t: TestContext, miniappDir: string | null = null, cacheMs =
       body: o.body === undefined ? undefined : JSON.stringify(o.body),
     })
     const text = await r.text()
-    return { status: r.status, json: text.startsWith('{') ? JSON.parse(text) : text }
+    return { status: r.status, json: /^[[{]/.test(text) ? JSON.parse(text) : text }
   }
 
   const raw = async (method: string, path: string, body: string | undefined, headers: Record<string, string>) => {
@@ -671,13 +679,58 @@ test('running late tells the contact and moves the booking; a busy shift propose
   assert.equal(h.tgf.sent.at(-1)?.text, late.text)
   assert.equal(h.tgf.sent.at(-1)?.chat, ANNA)
   assert.deepEqual(h.calf.events.get('ev1'), { start: at(15, 50), end: at(16, 20) })
-  assert.equal((await h.ready(token)).bookings[0]?.start, at(15, 50))
+  const after = (await h.ready(token)).bookings[0]
+  assert.deepEqual([after?.start, after?.moved], [at(15, 50), true])
 
-  h.calf.busy.push({ start: at(16, 5), end: at(17) })
+  // One move per call: a second "running late" is refused.
+  const again = await h.req('POST', '/previews', { token, body: { bookingId: booking?.id } })
+  assert.deepEqual([again.status, again.json.error], [409, 'moved'])
+})
+
+test('a busy shift proposes the next free slot for running late; an unreadable calendar blocks the send', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  await h.incoming(1, 'Call?')
+  const m = (await h.ready(token)).inbox[0]
+  const p = await h.preview(token, { messageId: m?.id, option: 'offer' })
+  await h.send(token, p.id)
+  await h.press(p.id, 0, h.tgf.sent[0]?.id as number)
+  const booking = (await h.ready(token)).bookings[0]
+  h.calf.busy.push({ start: at(15, 55), end: at(17) })
   const moved = await h.preview(token, { bookingId: booking?.id })
   assert.equal(moved.text, 'Running late. Moved our call to 17:10 (GMT+4).')
   h.calf.fail = true
   assert.deepEqual(await h.send(token, moved.id), { result: 'blocked', reason: 'calendar_changed' })
+})
+
+test('a call deleted or moved in Google Calendar by hand leaves or follows the booking; its chat is not asked again', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  await h.incoming(1, 'Call?')
+  const m = (await h.ready(token)).inbox[0]
+  const p = await h.preview(token, { messageId: m?.id, option: 'offer' })
+  await h.send(token, p.id)
+  await h.press(p.id, 0, h.tgf.sent[0]?.id as number)
+  // A booked contact writes again: no new times and no "can't talk", only a promise to answer.
+  await h.incoming(2, 'Call again?')
+  assert.deepEqual(
+    (await h.ready(token)).inbox.map((x) => x.options.map((o) => o.id)),
+    [['after']],
+  )
+
+  // While free/busy still covers the call, the events are not listed.
+  h.calf.eventLists = 0
+  await h.ready(token)
+  assert.equal(h.calf.eventLists, 0)
+
+  h.calf.events.set('ev1', { start: at(17), end: at(17, 30) })
+  h.clock.now += 2 * MIN
+  assert.equal((await h.ready(token)).bookings[0]?.start, at(17))
+  assert.equal(h.calf.eventLists, 1)
+
+  h.calf.events.delete('ev1')
+  h.clock.now += 2 * MIN
+  assert.deepEqual((await h.ready(token)).bookings, [])
 })
 
 test('when the busy block ends, the wearer gets one summary of bookings and promises', async (t) => {
@@ -1921,4 +1974,83 @@ test('the Mini App polling /me asks Google for the calendar list once a minute, 
   h.calf.fail = false
   assert.deepEqual(await lists(), entry)
   assert.equal(h.calf.lists, 3)
+})
+
+test('one offer goes to several waiting contacts from one calendar read and is sent with one request', async (t) => {
+  const h = await setup(t, null, 60_000)
+  const token = await h.full()
+  const CARL = 400
+  await h.incoming(1, 'Call?')
+  await h.incoming(2, 'Call?', BOB, 'Bob')
+  await h.incoming(3, 'Call?', CARL, 'Carl')
+  const ids = (await h.ready(token)).inbox.filter((m) => !m.practice).map((m) => m.id)
+
+  const tooMany = Array.from({ length: 21 }, (_, i) => i + 1)
+  for (const body of [
+    null,
+    {},
+    { messageIds: [] },
+    { messageIds: ['1'] },
+    { messageIds: [1.5] },
+    { messageIds: tooMany },
+  ])
+    assert.equal((await h.req('POST', '/previews/batch', { token, body })).status, 400, JSON.stringify(body))
+  assert.equal((await h.req('POST', '/previews/batch', { body: { messageIds: ids } })).status, 401)
+
+  h.calf.reads = 0
+  // An id that is not a waiting message of this wearer is left out.
+  const batch = await h.req<Preview[]>('POST', '/previews/batch', { token, body: { messageIds: [...ids, 9999] } })
+  assert.equal(batch.status, 200, JSON.stringify(batch.json))
+  assert.equal(h.calf.reads, 1)
+  assert.deepEqual(
+    batch.json.map((p) => p.contact),
+    ['Anna', 'Bob', 'Carl'],
+  )
+  assert.equal(new Set(batch.json.map((p) => `${p.text}|${p.slots.join()}`)).size, 1)
+  const previewIds = batch.json.map((p) => p.id)
+
+  for (const body of [
+    { ids: [], key: 'k' },
+    { ids: ['../x'], key: 'k' },
+    { ids: [previewIds[0], previewIds[0]], key: 'k' },
+    { ids: previewIds },
+    { ids: previewIds, key: '' },
+  ])
+    assert.equal((await h.req('POST', '/previews/send', { token, body })).status, 400, JSON.stringify(body))
+
+  h.calf.reads = 0
+  const sent = await h.req<SendResult[]>('POST', '/previews/send', {
+    token,
+    body: { ids: [...previewIds, 'nope'], key: 'batch1' },
+  })
+  assert.deepEqual(sent.json, [
+    { result: 'sent' },
+    { result: 'sent' },
+    { result: 'sent' },
+    { result: 'blocked', reason: 'message_gone' },
+  ])
+  assert.equal(h.calf.reads, 1)
+  assert.deepEqual(
+    h.tgf.sent.slice(-3).map((m) => m.chat),
+    [ANNA, BOB, CARL],
+  )
+  // Sending again changes nothing.
+  const count = h.tgf.sent.length
+  const again = await h.req<SendResult[]>('POST', '/previews/send', { token, body: { ids: previewIds, key: 'batch2' } })
+  assert.deepEqual(
+    again.json.map((r) => r.result),
+    ['sent', 'sent', 'sent'],
+  )
+  assert.equal(h.tgf.sent.length, count)
+
+  // Anna books a time; her next message is not offered times again, Bob's is.
+  await h.press(previewIds[0] as string, 0, h.tgf.sent.at(-3)?.id as number)
+  await h.incoming(4, 'One more thing', ANNA, 'Anna')
+  await h.incoming(5, 'And?', BOB, 'Bob')
+  const next = (await h.ready(token)).inbox.filter((m) => !m.practice).map((m) => m.id)
+  const second = await h.req<Preview[]>('POST', '/previews/batch', { token, body: { messageIds: next } })
+  assert.deepEqual(
+    second.json.map((p) => p.contact),
+    ['Bob'],
+  )
 })

@@ -92,6 +92,12 @@ const RECHECK_AFTER = 2 * MIN
 const BUSY_MINUTES: unknown[] = [30, 45, 60]
 const FOCUS_MINUTES: unknown[] = [25, 50, 90]
 const LOCAL_EVENT = 'local'
+// A booking the wearer already ran late on. Used with the bookings table aliased as `b`.
+const MOVED = "EXISTS(SELECT 1 FROM replies r WHERE r.booking_id = b.id AND r.option = 'late' AND r.state = 'sent')"
+// Waiting contacts offered times with one tap. Bounds the work of one request.
+const BATCH_MAX = 20
+const SYNC_AHEAD = 30 * DAY
+const PREVIEW_ID = /^[\w-]{1,40}$/
 const TASKS_MAX = 50
 // A task title is shown as one list item on the glasses.
 const TITLE_MAX = 60
@@ -401,12 +407,25 @@ export function createService(deps: Deps) {
 
   const bookingsOf = (userId: number, now: number) =>
     db
-      .all<BookingRow>(
-        'SELECT * FROM bookings WHERE user_id = ? AND end_at > ? AND event_id IS NOT NULL ORDER BY start_at',
+      .all<BookingRow & { moved: number }>(
+        `SELECT b.*, ${MOVED} AS moved FROM bookings b
+         WHERE b.user_id = ? AND b.end_at > ? AND b.event_id IS NOT NULL ORDER BY b.start_at`,
         userId,
         now,
       )
-      .map((b) => ({ id: b.id, contact: b.contact, start: b.start_at, end: b.end_at }))
+      .map((b) => ({ id: b.id, contact: b.contact, start: b.start_at, end: b.end_at, moved: b.moved === 1 }))
+
+  // Chats that already have a call booked ahead: the wearer is not asked to plan a time with them again.
+  const bookedChats = (userId: number, now: number) =>
+    new Set(
+      db
+        .all<{ chat_id: number }>(
+          'SELECT r.chat_id FROM bookings b JOIN replies r ON r.id = b.reply_id WHERE b.user_id = ? AND b.end_at > ? AND b.event_id IS NOT NULL',
+          userId,
+          now,
+        )
+        .map((row) => row.chat_id),
+    )
 
   const discardPreviews = (where: string, ...params: (string | number)[]) =>
     db.run(`UPDATE replies SET state = 'discarded' WHERE state = 'previewed' AND ${where}`, ...params)
@@ -425,13 +444,17 @@ export function createService(deps: Deps) {
     )
   }
 
-  const hasOpenPass = (userId: number, chatId: number, now: number) =>
-    !!db.get(
-      "SELECT 1 FROM urgent WHERE user_id = ? AND chat_id = ? AND ((state = 'offered' AND block_end > ?) OR (state != 'offered' AND valid_until > ?))",
-      userId,
-      chatId,
-      now,
-      now,
+  // Chats with an Urgent pass still on offer or still valid. One query for any number of chats.
+  const openPassChats = (userId: number, now: number) =>
+    new Set(
+      db
+        .all<{ chat_id: number }>(
+          "SELECT chat_id FROM urgent WHERE user_id = ? AND ((state = 'offered' AND block_end > ?) OR (state != 'offered' AND valid_until > ?))",
+          userId,
+          now,
+          now,
+        )
+        .map((row) => row.chat_id),
     )
 
   const urgentChatIds = (userId: number, now: number) =>
@@ -446,9 +469,10 @@ export function createService(deps: Deps) {
     )
 
   // The Stars a reply asks for its Urgent button, or null: only during a busy block, one open pass per chat.
-  const urgentPriceFor = (user: UserRow, ctx: CalendarContext, chatId: number) => {
+  const urgentPriceFor = (user: UserRow, ctx: CalendarContext, chatId: number, open?: Set<number>) => {
     const price = settingsOf(user).urgentPrice
-    return price > 0 && ctx.calendar.status === 'busy' && !hasOpenPass(user.id, chatId, ctx.now) ? price : null
+    if (price <= 0 || ctx.calendar.status !== 'busy') return null
+    return (open ?? openPassChats(user.id, ctx.now)).has(chatId) ? null : price
   }
 
   const findPass = (id: string) => db.get<UrgentRow>('SELECT * FROM urgent WHERE id = ?', id)
@@ -506,12 +530,50 @@ export function createService(deps: Deps) {
       const ids = settings.calendars.length ? settings.calendars : ['primary']
       const until = startOfDay(now, settings.timeZone, 3)
       result = { kind: 'ok', busy: await calendar.busy(token, ids, now - DAY / 2, until) }
+      await syncBookings(user, token, result.busy, now, until)
     } catch (e) {
       log('calendar_error', { user: user.id, error: describeError(e) })
       result = { kind: 'unavailable' }
     }
     busyCache.set(user.id, { at: now, result })
     return result
+  }
+
+  // The wearer may delete or move a booked call in Google Calendar by hand. Free/busy cannot name events, so
+  // only when it stops covering a booking are the events listed, once for all bookings: an event that is gone
+  // takes its booking with it, a moved one takes the booking along.
+  async function syncBookings(user: UserRow, token: string, busy: Interval[], now: number, until: number) {
+    const merged = merge(busy, 0)
+    const stale = db
+      .all<BookingRow>(
+        'SELECT * FROM bookings WHERE user_id = ? AND start_at > ? AND start_at < ? AND event_id IS NOT NULL AND event_id != ?',
+        user.id,
+        now,
+        until,
+        LOCAL_EVENT,
+      )
+      .filter((b) => !merged.some((i) => i.start <= b.start_at && i.end >= b.end_at))
+    if (!stale.length) return
+    let times: Map<string, Interval>
+    try {
+      // shortcut: an event moved more than SYNC_AHEAD past the window reads as deleted; widen it if calls are booked further out.
+      times = await calendar.eventTimes(token, now, until + SYNC_AHEAD)
+    } catch (e) {
+      log('calendar_error', { user: user.id, error: describeError(e) })
+      return
+    }
+    db.tx(() => {
+      for (const b of stale) {
+        const event = times.get(b.event_id as string)
+        if (!event) db.run('DELETE FROM bookings WHERE id = ?', b.id)
+        else db.run('UPDATE bookings SET start_at = ?, end_at = ? WHERE id = ?', event.start, event.end, b.id)
+      }
+    })
+    log('bookings_synced', {
+      user: user.id,
+      checked: stale.length,
+      gone: stale.filter((b) => !times.has(b.event_id as string)).length,
+    })
   }
 
   // A failed read is not cached, so the next request tries Google again.
@@ -767,13 +829,15 @@ export function createService(deps: Deps) {
     slots.map((t, index) => ({ text: slotLabel(t, now, timeZone), data: `s:${replyId}:${index}` }))
 
   async function createLatePreview(user: UserRow, bookingId: string): Promise<Preview> {
-    const booking = db.get<BookingRow>(
-      'SELECT * FROM bookings WHERE id = ? AND user_id = ? AND event_id IS NOT NULL',
+    const booking = db.get<BookingRow & { moved: number }>(
+      `SELECT b.*, ${MOVED} AS moved FROM bookings b WHERE b.id = ? AND b.user_id = ? AND b.event_id IS NOT NULL`,
       bookingId,
       user.id,
     )
     const origin = booking && db.get<ReplyRow>('SELECT * FROM replies WHERE id = ?', booking.reply_id)
     if (!booking || !origin || booking.end_at <= deps.now()) throw httpError(404, 'not_found')
+    // One move per call. A second one would leave the contact guessing which time holds.
+    if (booking.moved) throw httpError(409, 'moved')
     const ctx = await calendarContext(user, true)
     const own = { start: booking.start_at, end: booking.end_at }
     const target = ctx.busy && lateSlot(ctx.busy, own, ctx.now, ctx.settings)
@@ -782,8 +846,9 @@ export function createService(deps: Deps) {
     return toPreview(reply, ctx)
   }
 
-  async function recheckBeforeSend(user: UserRow, reply: ReplyRow): Promise<SendResult | null> {
-    const ctx = await calendarContext(user, true)
+  // `fresh` is false only in a batch send, which has just read the calendar once for all its replies.
+  async function recheckBeforeSend(user: UserRow, reply: ReplyRow, fresh: boolean): Promise<SendResult | null> {
+    const ctx = await calendarContext(user, fresh)
     const slots = parseSlots(reply.slots)
     const replaceWith = (text: string, nextSlots: number[]): SendResult => {
       db.run("UPDATE replies SET state = 'discarded' WHERE id = ?", reply.id)
@@ -817,6 +882,49 @@ export function createService(deps: Deps) {
     const freshText = replyText(ctx, reply.option)
     if (!freshText) return blocked('calendar_changed')
     return replaceWith(freshText, reply.option === 'offer' ? ctx.slots : [])
+  }
+
+  async function sendReply(user: UserRow, replyId: string, key: string, fresh: boolean): Promise<SendResult> {
+    const reply = db.get<ReplyRow>('SELECT * FROM replies WHERE id = ? AND user_id = ?', replyId, user.id)
+    if (!reply) throw httpError(404, 'not_found')
+    if (reply.state === 'sent' || reply.state === 'booked' || reply.state === 'expired') return { result: 'sent' }
+    if (reply.state === 'sending' || reply.state === 'unknown') return { result: 'unknown' }
+    if (reply.state === 'failed' && reply.send_key === key) return { result: 'failed' }
+    const now = deps.now()
+    if (reply.message_id !== null) {
+      const message = db.get<MessageRow>('SELECT * FROM messages WHERE id = ?', reply.message_id)
+      if (message?.status !== 'pending') return blocked('message_gone')
+      if (message.edited !== null && message.edited >= reply.created) return blocked('message_changed')
+      if (message.received + DAY <= now) return blocked('window_expired')
+    }
+    if (reply.state === 'discarded') return blocked('message_changed')
+    if (isPractice(reply)) {
+      db.tx(() => {
+        db.run("UPDATE replies SET state = 'sent', sent = ? WHERE id = ?", now, reply.id)
+        db.run("UPDATE messages SET status = 'answered', text = NULL WHERE id = ?", reply.message_id)
+      })
+      return { result: 'sent' }
+    }
+    const connection = db.get<ConnectionRow>('SELECT * FROM connections WHERE id = ?', reply.connection_id)
+    if (!connection?.active) return blocked('not_connected')
+    if (!connection.can_reply) return blocked('no_reply_right')
+    const previousState = reply.state
+    const claim = db.run(
+      "UPDATE replies SET state = 'sending', send_key = ? WHERE id = ? AND state IN ('previewed', 'failed')",
+      key,
+      reply.id,
+    )
+    if (claim.changes !== 1) return { result: 'unknown' }
+    const dependsOnCalendar = reply.option === 'offer' || reply.option === 'after' || reply.option === 'late'
+    if (dependsOnCalendar || now - reply.created > RECHECK_AFTER) {
+      const changed = await recheckBeforeSend(user, reply, fresh).catch(() => blocked('calendar_changed'))
+      if (changed) {
+        if (changed.result !== 'changed')
+          db.run("UPDATE replies SET state = ? WHERE id = ? AND state = 'sending'", previousState, reply.id)
+        return changed
+      }
+    }
+    return deliver(user, reply, now)
   }
 
   // Ends the running manual block. A focus event in the calendar is cut short as well; if that fails,
@@ -903,7 +1011,8 @@ export function createService(deps: Deps) {
         user.id,
         to.chat_id,
         focus.start ?? 0,
-      )
+      ) ||
+      bookedChats(user.id, ctx.now).has(to.chat_id)
     if (answered) return
     // An unreadable calendar gives no time, as everywhere else.
     const option: OptionId = ctx.slots.length ? 'offer' : ctx.calendar.status === 'busy' ? 'after' : 'busy'
@@ -1245,6 +1354,7 @@ export function createService(deps: Deps) {
       const ctx = await calendarContext(user, false)
       trackBusyBlock(user, ctx)
       const urgent = urgentChatIds(user.id, now)
+      const booked = bookedChats(user.id, now)
       const inbox = db
         .all<MessageRow>(
           `SELECT * FROM messages WHERE user_id = ? AND status = 'pending' ORDER BY connection_id = '${PRACTICE}', received, id`,
@@ -1257,7 +1367,9 @@ export function createService(deps: Deps) {
           received: message.received,
           edited: message.edited,
           answerable: message.received + DAY > now,
-          options: options(ctx, isCallRequest(message.text ?? '')),
+          options: options(ctx, isCallRequest(message.text ?? '')).filter(
+            (o) => !booked.has(message.chat_id) || o.id === 'after' || o.id === 'later_reply',
+          ),
           practice: isPractice(message),
           urgent: !isPractice(message) && urgent.has(message.chat_id),
         }))
@@ -1315,46 +1427,67 @@ export function createService(deps: Deps) {
     async send(token: string | null, replyId: string, key: unknown): Promise<SendResult> {
       const user = userForDevice(token)
       if (typeof key !== 'string' || !key || key.length > 100) throw httpError(400, 'bad_request')
-      const reply = db.get<ReplyRow>('SELECT * FROM replies WHERE id = ? AND user_id = ?', replyId, user.id)
-      if (!reply) throw httpError(404, 'not_found')
-      if (reply.state === 'sent' || reply.state === 'booked' || reply.state === 'expired') return { result: 'sent' }
-      if (reply.state === 'sending' || reply.state === 'unknown') return { result: 'unknown' }
-      if (reply.state === 'failed' && reply.send_key === key) return { result: 'failed' }
-      const now = deps.now()
-      if (reply.message_id !== null) {
-        const message = db.get<MessageRow>('SELECT * FROM messages WHERE id = ?', reply.message_id)
-        if (message?.status !== 'pending') return blocked('message_gone')
-        if (message.edited !== null && message.edited >= reply.created) return blocked('message_changed')
-        if (message.received + DAY <= now) return blocked('window_expired')
-      }
-      if (reply.state === 'discarded') return blocked('message_changed')
-      if (isPractice(reply)) {
-        db.tx(() => {
-          db.run("UPDATE replies SET state = 'sent', sent = ? WHERE id = ?", now, reply.id)
-          db.run("UPDATE messages SET status = 'answered', text = NULL WHERE id = ?", reply.message_id)
-        })
-        return { result: 'sent' }
-      }
-      const connection = db.get<ConnectionRow>('SELECT * FROM connections WHERE id = ?', reply.connection_id)
-      if (!connection?.active) return blocked('not_connected')
-      if (!connection.can_reply) return blocked('no_reply_right')
-      const previousState = reply.state
-      const claim = db.run(
-        "UPDATE replies SET state = 'sending', send_key = ? WHERE id = ? AND state IN ('previewed', 'failed')",
-        key,
-        reply.id,
+      return sendReply(user, replyId, key, true)
+    },
+
+    // The same offer to several waiting contacts: one calendar read for all of them. A message that is gone,
+    // too old, a practice one or from a chat with a call already booked gets no preview.
+    async previewBatch(token: string | null, body: unknown): Promise<Preview[]> {
+      const user = userForDevice(token)
+      const ids = (body as Record<string, unknown> | null)?.messageIds
+      if (!Array.isArray(ids) || !ids.length || ids.length > BATCH_MAX || !ids.every(Number.isSafeInteger))
+        throw httpError(400, 'bad_request')
+      const ctx = await calendarContext(user, true)
+      const text = replyText(ctx, 'offer')
+      if (!text || !ctx.slots.length) throw httpError(409, 'option_unavailable')
+      const booked = bookedChats(user.id, ctx.now)
+      const open = openPassChats(user.id, ctx.now)
+      const messages = db
+        .all<MessageRow>(
+          `SELECT * FROM messages WHERE user_id = ? AND status = 'pending' AND connection_id != '${PRACTICE}'
+           AND received > ? AND id IN (SELECT value FROM json_each(?)) ORDER BY received, id`,
+          user.id,
+          ctx.now - DAY,
+          JSON.stringify(ids),
+        )
+        .filter((m) => !booked.has(m.chat_id))
+      if (!messages.length) throw httpError(404, 'message_gone')
+      const replies = db.tx(() =>
+        messages.map((m) =>
+          insertReply(user, 'offer', m, text, ctx.slots, m.id, null, urgentPriceFor(user, ctx, m.chat_id, open)),
+        ),
       )
-      if (claim.changes !== 1) return { result: 'unknown' }
-      const dependsOnCalendar = reply.option === 'offer' || reply.option === 'after' || reply.option === 'late'
-      if (dependsOnCalendar || now - reply.created > RECHECK_AFTER) {
-        const changed = await recheckBeforeSend(user, reply).catch(() => blocked('calendar_changed'))
-        if (changed) {
-          if (changed.result !== 'changed')
-            db.run("UPDATE replies SET state = ? WHERE id = ? AND state = 'sending'", previousState, reply.id)
-          return changed
-        }
+      return replies.map((reply) => toPreview(reply, ctx))
+    },
+
+    // Sends a batch in order. Telegram takes one message at a time, so the sends cannot be merged; the calendar
+    // is read once up front, and every recheck uses that read.
+    async sendBatch(token: string | null, body: unknown): Promise<SendResult[]> {
+      const user = userForDevice(token)
+      const request = (body ?? {}) as Record<string, unknown>
+      const { ids, key } = request
+      if (
+        !Array.isArray(ids) ||
+        !ids.length ||
+        ids.length > BATCH_MAX ||
+        !ids.every((id) => typeof id === 'string' && PREVIEW_ID.test(id)) ||
+        new Set(ids).size !== ids.length ||
+        typeof key !== 'string' ||
+        !key ||
+        key.length > 100
+      )
+        throw httpError(400, 'bad_request')
+      await readBusyTimes(user, true)
+      const results: SendResult[] = []
+      for (const id of ids as string[]) {
+        // A preview of another wearer, or one that no longer exists, is reported like a gone message.
+        const result = await sendReply(user, id, key, false).catch((e: unknown) => {
+          if (e instanceof HttpError && e.status === 404) return blocked('message_gone')
+          throw e
+        })
+        results.push(result)
       }
-      return deliver(user, reply, now)
+      return results
     },
 
     // During a busy block "Later" means "after it": the message comes back when the block ends.

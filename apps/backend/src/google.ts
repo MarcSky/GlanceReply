@@ -9,6 +9,8 @@ export interface Calendar {
   busy(refreshToken: string, ids: string[], from: number, to: number): Promise<Interval[]>
   create(refreshToken: string, title: string, start: number, end: number): Promise<string>
   move(refreshToken: string, eventId: string, start: number, end: number): Promise<void>
+  // Times of the timed events in the primary calendar that overlap [from, to), by event id. Deleted events are left out.
+  eventTimes(refreshToken: string, from: number, to: number): Promise<Map<string, Interval>>
   revoke(refreshToken: string): Promise<void>
 }
 
@@ -20,6 +22,8 @@ export const SCOPES = [
 
 const API = 'https://www.googleapis.com/calendar/v3'
 const TIMEOUT = 10_000
+// The most events Google returns in one page of a list.
+const EVENTS_MAX = 2500
 
 export class GoogleError extends Error {}
 
@@ -142,6 +146,30 @@ export function googleCalendar(config: GoogleConfig): Calendar {
         start: { dateTime: iso(start) },
         end: { dateTime: iso(end) },
       })
+    },
+
+    async eventTimes(refreshToken, from, to) {
+      const query = new URLSearchParams({
+        timeMin: iso(from),
+        timeMax: iso(to),
+        maxResults: String(EVENTS_MAX),
+        fields: 'nextPageToken,items(id,start/dateTime,end/dateTime)',
+      })
+      const list = await api<{
+        nextPageToken?: unknown
+        items?: { id?: unknown; start?: { dateTime?: unknown }; end?: { dateTime?: unknown } }[]
+      }>(refreshToken, 'GET', `/calendars/primary/events?${query}`)
+      // A partial list would make the events past its end look deleted.
+      if (list.nextPageToken !== undefined) throw new GoogleError('too many events to list')
+      const times = new Map<string, Interval>()
+      for (const item of list.items ?? []) {
+        const start = Date.parse(String(item.start?.dateTime))
+        const end = Date.parse(String(item.end?.dateTime))
+        // All-day events have a date and no dateTime; GlanceReply never creates them.
+        if (typeof item.id === 'string' && Number.isFinite(start) && Number.isFinite(end))
+          times.set(item.id, { start, end })
+      }
+      return times
     },
 
     async revoke(refreshToken) {

@@ -75,7 +75,9 @@ It takes **over 20 minutes** to get back into deep work after one interruption[^
 |---|---|
 | 🗓️ **Calendar-aware times** | Free in your calendar, inside working hours, outside your daily break |
 | 👆 **One-tap booking** | The contact picks a button and the call is in your calendar |
-| ⏱️ **Running late** | +10 min to the contact, event moved |
+| 👥 **Offer times to all** | Many people waiting? One preview, one Send: everyone gets the same free times, and a time books only once |
+| 📌 **Booked means booked** | A contact with a call ahead is not offered times again |
+| ⏱️ **Running late** | +10 min to the contact, event moved. Offered in the 30 min before a call, once per call |
 | 💬 **Later · Reply to** | *Later* returns the message after the meeting; *"Will reply later"* keeps the contact on a list for 7 days |
 | 🧪 **Practice message** | Arrives right after pairing; its reply goes to nobody |
 | 🖼️ **Day strip** | Your next hours; offered times outlined until taken, then solid |
@@ -90,7 +92,7 @@ It takes **over 20 minutes** to get back into deep work after one interruption[^
 | 📝 **Task notes** | Up to 2,000 characters, read on the lens during focus on that task |
 | 📥 **Queue** | Hold for the menu: ★ paid, ? asks for a call, minutes waited |
 | 📊 **Summary** | When a block ends: minutes focused, replies sent, calls booked, Stars, who you promised |
-| 🛑 **Ending focus** | Long-press menu, or tap "In focus" and confirm: a stray tap never ends it |
+| 🛑 **Ending focus** | "In focus · Tap to end" is always the last list item, then confirm; also in the long-press menu |
 
 ### 📖 Read
 
@@ -115,7 +117,7 @@ It takes **over 20 minutes** to get back into deep work after one interruption[^
 | 📱 **Phone page** | In the Even Realities app: start focus on a task, your week, Easy read, paste text; light and dark |
 | 📈 **A week of focus** | Today's minutes, 7-day chart, messages held, Stars kept; no streaks, counts kept 2 weeks |
 | 🧭 **Five tabs** | Today · Tasks · Calendar · Reading · More |
-| 🔄 **Always in sync** | Glasses, phone page and Mini App share one store; open pages refresh within seconds |
+| 🔄 **Always in sync** | Glasses, phone page and Mini App share one store; open pages refresh within seconds. A booked call you delete or move in Google Calendar is dropped or moved here too |
 
 > [!NOTE]
 > **Tested how:** Urgent against a fake Telegram, not yet with real Stars. Reading help and task notes by automated tests, not yet on real glasses or by a reader with dyslexia. Lens pictures in the Even Hub simulator, not yet on real glasses.
