@@ -78,7 +78,7 @@ It takes **over 20 minutes** to get back into deep work after one interruption[^
 | 👥 **Offer times to all** | Many people waiting? One preview, one Send: everyone gets the same free times, and a time books only once |
 | 📌 **Booked means booked** | A contact with a call ahead is not offered times again |
 | ⏱️ **Running late** | +10 min to the contact, event moved. Offered in the 30 min before a call, once per call |
-| 💬 **Later · Reply to** | *Later* returns the message after the meeting; *"Will reply later"* keeps the contact on a list for 7 days |
+| 💬 **Later · Promised** | *Later* returns the message after the meeting; *"Will reply later"* keeps the contact on a list for 7 days, from which you can offer them times or mark it done |
 | 🧪 **Practice message** | Arrives right after pairing; its reply goes to nobody |
 | 🖼️ **Day strip** | Your next hours; offered times outlined until taken, then solid |
 

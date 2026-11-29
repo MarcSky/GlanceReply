@@ -214,6 +214,8 @@ async function act(action: Action | undefined) {
       const body = { messageId: action.messageId, option: action.option }
       go({ screen: 'preview', preview: await call<Preview>('POST', '/previews', body) })
     }
+    if (action.type === 'offerFollowUp')
+      go({ screen: 'preview', preview: await call<Preview>('POST', '/previews', { followUpId: action.id }) })
     if (action.type === 'late')
       go({ screen: 'preview', preview: await call<Preview>('POST', '/previews', { bookingId: action.bookingId }) })
     if (action.type === 'send') await sendPreview(action.previewId)

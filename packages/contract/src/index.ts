@@ -127,7 +127,8 @@ export type PairStart = { token: string; code: string; expires: number }
 
 export type PairConfirm = { code: string }
 
-export type PreviewRequest = { messageId: number; option: OptionId } | { bookingId: string }
+// `followUpId` offers times to a contact the wearer promised to answer, with no message waiting from them.
+export type PreviewRequest = { messageId: number; option: OptionId } | { bookingId: string } | { followUpId: number }
 // One offer for several waiting messages (POST /previews/batch, answered with Preview[]).
 export type PreviewBatchRequest = { messageIds: number[] }
 // Sends several previews (POST /previews/send, answered with one SendResult per id, in order).
@@ -204,6 +205,8 @@ export type ErrorCode =
   | 'not_found'
   | 'message_gone'
   | 'option_unavailable'
+  // A follow-up whose chat has had no message in Telegram's 24 h reply window.
+  | 'window_expired'
   | 'no_slot'
   | 'invalid_settings'
   | 'too_many'

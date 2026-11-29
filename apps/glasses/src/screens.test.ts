@@ -191,7 +191,7 @@ test('notices come before messages', () => {
     home,
     now,
   )
-  assert.equal(over.header, 'Meeting over.\n15:40 Bob\nReply to: Anna')
+  assert.equal(over.header, 'Meeting over.\n15:40 Bob\nPromised: Anna')
   assert.deepEqual(labels(over), ['OK'])
   const local = {
     ...base,
@@ -271,10 +271,11 @@ test('focus holds messages and notices back, shows a count, and can always be en
   }
   const p = render(focused, home, now)
   assert.equal(p.header, 'Focus till 15:25 · 25 min left\n2 messages waiting')
-  // A tap on the one list item does not end focus by itself: it asks first, with Back as the default.
-  assert.deepEqual(labels(p), ['In focus · Tap to end'])
+  // A tap on "In focus" does not end focus by itself: it asks first, with Back as the default.
+  assert.deepEqual(labels(p), ['Open queue (3)', 'In focus · Tap to end'])
   assert.deepEqual(menuOf(p), ['End focus now', 'Open queue (3)', 'Exit'])
-  assert.deepEqual(p.items[0]?.action, { type: 'go', nav: { screen: 'end' } })
+  assert.deepEqual(p.items[0]?.action, { type: 'go', nav: { screen: 'queue' } })
+  assert.deepEqual(p.items[1]?.action, { type: 'go', nav: { screen: 'end' } })
   const ask = render(focused, { screen: 'end' }, now)
   assert.equal(ask.header, 'End focus now?')
   assert.deepEqual(labels(ask), ['Back', 'End focus now'])
@@ -305,7 +306,7 @@ test('the note of the task in focus is read page by page, and only Urgent interr
     calendar: { status: 'busy' as const, until: at(15, 25), next: null, manual: true },
     inbox: [msg()],
   }
-  assert.deepEqual(labels(render(focused, home, now)), ['Read note', 'In focus · Tap to end'])
+  assert.deepEqual(labels(render(focused, home, now)), ['Read note', 'Open queue (1)', 'In focus · Tap to end'])
   assert.deepEqual(menuOf(render(focused, home, now)), ['End focus now', 'Open queue (1)', 'Exit'])
   const first = render(focused, { screen: 'note', page: 0 }, now)
   assert.equal(first.header, 'Deck · 1/2\nOpen with the numbers.')
@@ -362,12 +363,12 @@ test('the end of focus asks about the task; promised replies stay listed until m
   }
   const task = { id: 7, title: 'Write report' }
   const asked = render({ ...base, notices: [{ ...over, task }] }, home, now)
-  assert.equal(asked.header, 'Focus done. Take a short break.\nTask: Write report\nReply to: Anna')
+  assert.equal(asked.header, 'Focus done. Take a short break.\nTask: Write report\nPromised: Anna')
   assert.deepEqual(labels(asked), ['Task done', 'Continue later'])
   assert.deepEqual(asked.items[0]?.action, { type: 'complete', taskId: 7, noticeId: 'n2' })
   assert.deepEqual(asked.items[1]?.action, { type: 'ack', noticeId: 'n2' })
   const plain = render({ ...base, notices: [{ ...over, task: null }] }, home, now)
-  assert.equal(plain.header, 'Focus done. Take a short break.\nReply to: Anna')
+  assert.equal(plain.header, 'Focus done. Take a short break.\nPromised: Anna')
   assert.deepEqual(labels(plain), ['OK'])
 
   const owing = {
@@ -378,13 +379,18 @@ test('the end of focus asks about the task; promised replies stay listed until m
     ],
   }
   const p = render(owing, home, now)
-  assert.match(p.header, /\nReply to: Anna, Bob$/)
+  assert.match(p.header, /\nPromised: Anna, Bob$/)
   assert.deepEqual(labels(p), ['Focus'])
-  assert.deepEqual(menuOf(p), ['Reply to (2)', 'Exit'])
+  assert.deepEqual(menuOf(p), ['Promised (2)', 'Exit'])
   assert.deepEqual(p.menu?.[0]?.action, { type: 'go', nav: { screen: 'followups' } })
   const list = render(owing, { screen: 'followups' }, now)
-  assert.deepEqual(labels(list), ['Replied · Anna', 'Replied · Bob', 'Back'])
-  assert.deepEqual(list.items[0]?.action, { type: 'replied', id: 3 })
+  // A promise is kept from here with an offer of times; Done only marks it, for an answer sent elsewhere.
+  assert.deepEqual(labels(list), ['Offer times · Anna', 'Done · Anna', 'Offer times · Bob', 'Done · Bob', 'Back'])
+  assert.deepEqual(list.items[0]?.action, { type: 'offerFollowUp', id: 3 })
+  assert.deepEqual(list.items[1]?.action, { type: 'replied', id: 3 })
+  // Without a readable calendar there are no times to offer.
+  const blind = render({ ...owing, calendar: { status: 'unavailable' } }, { screen: 'followups' }, now)
+  assert.deepEqual(labels(blind), ['Done · Anna', 'Done · Bob', 'Back'])
   assert.deepEqual(settle(base, { screen: 'followups' }), home)
 })
 

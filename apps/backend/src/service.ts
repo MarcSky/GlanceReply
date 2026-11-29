@@ -846,6 +846,33 @@ export function createService(deps: Deps) {
     return toPreview(reply, ctx)
   }
 
+  // Offers times to a contact the wearer promised to answer. A follow-up holds no message, so the chat is reached
+  // through its last message, which also has to be in Telegram's 24 h reply window. Sending settles the follow-up.
+  async function createFollowUpPreview(user: UserRow, id: unknown): Promise<Preview> {
+    if (!Number.isSafeInteger(id)) throw httpError(400, 'bad_request')
+    const followUp = db.get<{ chat_id: number }>(
+      'SELECT chat_id FROM followups WHERE id = ? AND user_id = ?',
+      id as number,
+      user.id,
+    )
+    if (!followUp) throw httpError(404, 'not_found')
+    const now = deps.now()
+    const last = db.get<MessageRow>(
+      `SELECT * FROM messages WHERE user_id = ? AND chat_id = ? AND connection_id != '${PRACTICE}' AND received > ?
+       ORDER BY received DESC, id DESC LIMIT 1`,
+      user.id,
+      followUp.chat_id,
+      now - DAY,
+    )
+    if (!last) throw httpError(409, 'window_expired')
+    const ctx = await calendarContext(user, true)
+    const text = replyText(ctx, 'offer')
+    // A contact with a call booked ahead gets no offer, as on a message.
+    if (!text || !ctx.slots.length || bookedChats(user.id, ctx.now).has(last.chat_id))
+      throw httpError(409, 'option_unavailable')
+    return toPreview(insertReply(user, 'offer', last, text, ctx.slots, null, null), ctx)
+  }
+
   // `fresh` is false only in a batch send, which has just read the calendar once for all its replies.
   async function recheckBeforeSend(user: UserRow, reply: ReplyRow, fresh: boolean): Promise<SendResult | null> {
     const ctx = await calendarContext(user, fresh)
@@ -1426,6 +1453,7 @@ export function createService(deps: Deps) {
       const user = userForDevice(token)
       const request = (body ?? {}) as Record<string, unknown>
       if (typeof request.bookingId === 'string') return createLatePreview(user, request.bookingId)
+      if (request.followUpId !== undefined) return createFollowUpPreview(user, request.followUpId)
       const option = request.option as OptionId
       if (!Number.isSafeInteger(request.messageId) || !OPTION_IDS.includes(option)) throw httpError(400, 'bad_request')
       const message = db.get<MessageRow>(

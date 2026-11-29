@@ -983,6 +983,36 @@ test('a promise to reply leaves one follow-up per contact until it is kept', asy
   assert.deepEqual(await owed(), [])
 })
 
+test('times are offered to a promised contact from the follow-up, which the send settles', async (t) => {
+  const h = await setup(t)
+  const token = await h.full()
+  await h.incoming(1, 'Call?', ANNA, 'Anna')
+  const message = (await h.ready(token)).inbox[0]
+  const promise = await h.preview(token, { messageId: message?.id, option: 'after' })
+  assert.deepEqual(await h.send(token, promise.id), { result: 'sent' })
+  const id = (await h.ready(token)).followUps[0]?.id
+  assert.equal((await h.req('POST', '/previews', { token, body: { followUpId: 'x' } })).status, 400)
+  assert.equal((await h.req('POST', '/previews', { token, body: { followUpId: 999 } })).status, 404)
+  const offer = await h.preview(token, { followUpId: id })
+  assert.equal(offer.messageId, null)
+  assert.equal(offer.contact, 'Anna')
+  assert.ok(offer.slots.length > 0)
+  assert.deepEqual(await h.send(token, offer.id), { result: 'sent' })
+  assert.ok(h.tgf.sent.at(-1)?.buttons.length)
+  assert.deepEqual((await h.ready(token)).followUps, [])
+  // Past Telegram's 24 h reply window the chat cannot be written to.
+  await h.incoming(2, 'Call?', ANNA, 'Anna')
+  const next = (await h.ready(token)).inbox[0]
+  assert.deepEqual(await h.send(token, (await h.preview(token, { messageId: next?.id, option: 'after' })).id), {
+    result: 'sent',
+  })
+  const late = (await h.ready(token)).followUps[0]?.id
+  h.clock.now += DAY
+  const expired = await h.req<{ error: string }>('POST', '/previews', { token, body: { followUpId: late } })
+  assert.equal(expired.status, 409)
+  assert.equal(expired.json.error, 'window_expired')
+})
+
 test('tasks are added in the Mini App, picked for focus and completed from either side', async (t) => {
   const h = await setup(t)
   const token = await h.pair(TZ)

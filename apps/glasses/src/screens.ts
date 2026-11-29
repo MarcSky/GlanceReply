@@ -34,6 +34,7 @@ export type Action =
   | { type: 'free' }
   | { type: 'complete'; taskId: number; noticeId?: string }
   | { type: 'replied'; id: number }
+  | { type: 'offerFollowUp'; id: number }
   | { type: 'read'; page: number }
   | { type: 'readDone' }
   | { type: 'go'; nav: Nav }
@@ -357,7 +358,10 @@ function homeScreen(state: ReadyState, now: number, readItem: Item[]): Page {
   // A block can always be ended from the list, not only from the long-press menu. The item asks first, so a
   // stray tap does not end focus.
   const idle = go(state.focus !== null ? TEXT.inFocus : TEXT.inBusy, { screen: 'end' })
-  const list = [...lateItem, ...primary, ...readItem, ...(ending.length ? [idle] : [])]
+  // During focus the queue is also a list item: hidden only in the long-press menu, the one visible tap led to
+  // ending focus, and wearers ended it just to answer.
+  const focusQueue = state.focus !== null ? queueItem : []
+  const list = [...lateItem, ...primary, ...focusQueue, ...readItem, ...(ending.length ? [idle] : [])]
   const telegramLine = state.telegram === 'connected' ? null : TEXT.telegram[state.telegram]
   const hero = ring(state, now)
   // Times the wearer offered and nobody took yet stay on the strip as outlines; a booked one becomes a solid bar.
@@ -453,13 +457,17 @@ function queueScreen(state: ReadyState, now: number): Page {
   )
 }
 
+// Each promise can be kept from here with an offer of times, or marked done once answered elsewhere.
 function followUpScreen(state: ReadyState): Page {
+  const canOffer = state.calendar.status === 'busy' || state.calendar.status === 'free'
   return page(
-    [TEXT.followUpHint],
+    [canOffer ? TEXT.followUpHint : TEXT.followUpHintDone],
     [
-      ...state.followUps
-        .slice(0, LIST_MAX)
-        .map((f): Item => ({ label: TEXT.replied(f.contact), action: { type: 'replied', id: f.id } })),
+      ...state.followUps.slice(0, LIST_MAX).flatMap((f): Item[] => {
+        const done: Item = { label: TEXT.replied(f.contact), action: { type: 'replied', id: f.id } }
+        const offer: Item = { label: TEXT.offerTo(f.contact), action: { type: 'offerFollowUp', id: f.id } }
+        return canOffer ? [offer, done] : [done]
+      }),
       back,
     ],
   )
